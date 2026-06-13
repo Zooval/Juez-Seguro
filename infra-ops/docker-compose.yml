@@ -1,0 +1,126 @@
+name: juez-seguro-dev
+
+# Tarea 0.4 — Infraestructura local de desarrollo.
+#
+# Modela la segregación de red del contexto (§5): la subred "nucleo" (NATS y, a
+# futuro, los microservicios) queda separada de la subred "almacenamiento"
+# (PostgreSQL). Las dos bases son instancias independientes, sin usuarios ni
+# contraseñas compartidos (regla §2: aislamiento físico de datos). El broker
+# exige mTLS en toda conexión (SEC-28).
+#
+# Requisito previo: generar los certificados con
+#   ./scripts/generar-certs-dev.ps1
+# y copiar .env.example a .env.
+
+services:
+  nats:
+    image: nats:2.10-alpine
+    container_name: juez-nats
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    ports:
+      - "4222:4222" # cliente (mTLS)
+      - "8222:8222" # monitoreo HTTP
+    volumes:
+      - ./nats/nats-server.conf:/etc/nats/nats-server.conf:ro
+      - ./certs/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ./certs/nats/server.crt:/etc/nats/certs/server.crt:ro
+      - ./certs/nats/server.key:/etc/nats/certs/server.key:ro
+      - nats-data:/data/jetstream
+    networks:
+      - nucleo
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  postgres-fallos:
+    image: postgres:18
+    container_name: juez-pg-fallos
+    # Se copian los certificados a una ruta propiedad de 'postgres' con permisos
+    # 0600 antes de arrancar: los bind-mounts no preservan dueño/permisos y
+    # PostgreSQL rechaza arrancar con TLS si la llave es legible por otros.
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        install -D -o postgres -g postgres -m 0600 /run/certs/server.key /var/lib/postgresql-tls/server.key
+        install -D -o postgres -g postgres -m 0644 /run/certs/server.crt /var/lib/postgresql-tls/server.crt
+        install -D -o postgres -g postgres -m 0644 /run/certs/ca.crt     /var/lib/postgresql-tls/ca.crt
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file=/var/lib/postgresql-tls/server.crt \
+          -c ssl_key_file=/var/lib/postgresql-tls/server.key \
+          -c ssl_ca_file=/var/lib/postgresql-tls/ca.crt \
+          -c hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_USER: ${PG_FALLOS_USER}
+      POSTGRES_PASSWORD: ${PG_FALLOS_PASSWORD}
+      POSTGRES_DB: ${PG_FALLOS_DB}
+      PG_APP_PASSWORD: ${PG_FALLOS_APP_PASSWORD}
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/init-fallos.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./certs/ca.crt:/run/certs/ca.crt:ro
+      - ./certs/postgres-fallos/server.crt:/run/certs/server.crt:ro
+      - ./certs/postgres-fallos/server.key:/run/certs/server.key:ro
+      - pg-fallos-data:/var/lib/postgresql
+    networks:
+      - almacenamiento
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  postgres-auditoria:
+    image: postgres:18
+    container_name: juez-pg-auditoria
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        install -D -o postgres -g postgres -m 0600 /run/certs/server.key /var/lib/postgresql-tls/server.key
+        install -D -o postgres -g postgres -m 0644 /run/certs/server.crt /var/lib/postgresql-tls/server.crt
+        install -D -o postgres -g postgres -m 0644 /run/certs/ca.crt     /var/lib/postgresql-tls/ca.crt
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file=/var/lib/postgresql-tls/server.crt \
+          -c ssl_key_file=/var/lib/postgresql-tls/server.key \
+          -c ssl_ca_file=/var/lib/postgresql-tls/ca.crt \
+          -c hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_USER: ${PG_AUDITORIA_USER}
+      POSTGRES_PASSWORD: ${PG_AUDITORIA_PASSWORD}
+      POSTGRES_DB: ${PG_AUDITORIA_DB}
+      PG_APP_PASSWORD: ${PG_AUDITORIA_APP_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/init-auditoria.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./certs/ca.crt:/run/certs/ca.crt:ro
+      - ./certs/postgres-auditoria/server.crt:/run/certs/server.crt:ro
+      - ./certs/postgres-auditoria/server.key:/run/certs/server.key:ro
+      - pg-auditoria-data:/var/lib/postgresql
+    networks:
+      - almacenamiento
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  nats-data:
+  pg-fallos-data:
+  pg-auditoria-data:
+
+# Redes separadas: ningún servicio de "almacenamiento" comparte segmento con
+# "nucleo". Los microservicios que se añadan luego se unirán a ambas según
+# necesiten broker y/o base de datos.
+networks:
+  nucleo:
+    driver: bridge
+  almacenamiento:
+    driver: bridge
