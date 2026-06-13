@@ -1,0 +1,24 @@
+# --- Secretos y certificados (NUNCA versionar llaves privadas) ---
+infra-ops/certs/
+infra-ops/.env
+.env
+*.pem
+*.key
+
+# --- Go ---
+/bin/
+*.exe
+*.test
+*.out
+
+# --- Node / Tauri (cliente) ---
+node_modules/
+cliente-magistrado/dist/
+cliente-magistrado/src-tauri/target/
+
+# --- Sistema operativo / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

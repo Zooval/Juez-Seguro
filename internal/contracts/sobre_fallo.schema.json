@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://juezseguro/core/contracts/sobre_fallo.schema.json",
+  "title": "SobreFallo",
+  "description": "Mensaje que transporta un fallo judicial firmado del cliente al validador sobre NATS JetStream. Espejo del tipo Go contracts.SobreFallo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "nonce",
+    "emitido_en",
+    "documento_cifrado",
+    "firma_grupo",
+    "clave_publica_tribunal"
+  ],
+  "properties": {
+    "nonce": {
+      "type": "string",
+      "description": "UUIDv7 con timestamp monótono embebido; sirve de identificador y de nonce anti-replay.",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "emitido_en": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca de tiempo de emisión en RFC3339; debe caer dentro de la ventana anti-replay de 10 minutos."
+    },
+    "documento_cifrado": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 1,
+      "description": "Documento del fallo cifrado en el cliente. El backend nunca lo descifra (SEC-25)."
+    },
+    "firma_grupo": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 1,
+      "description": "Firma de grupo de umbral que prueba pertenencia al tribunal sin revelar al individuo (SEC-10, SEC-16)."
+    },
+    "clave_publica_tribunal": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 1,
+      "description": "Clave pública del tribunal contra la que se verifica la firma de grupo."
+    }
+  }
+}
