@@ -1,0 +1,126 @@
+# CI — El Juez Seguro (tarea 0.2)
+# Escaneos obligatorios según contexto_juez_seguro.md §5: Gitleaks, GoSec y Cargo Audit.
+# Las etapas Go/Rust/TS toleran el estado de esqueleto del repo: si un dominio aún no
+# tiene fuentes, lo reportan y terminan en verde sin omitir los escaneos existentes.
+
+trigger:
+  branches:
+    include:
+      - main
+      - Develop
+
+pr:
+  branches:
+    include:
+      - main
+      - Develop
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  GO_VERSION: '1.26.4'
+  GITLEAKS_VERSION: '8.18.4'
+  NODE_VERSION: '22.x'
+
+stages:
+  - stage: SeguridadSecretos
+    displayName: 'Gitleaks — detección de secretos'
+    jobs:
+      - job: Gitleaks
+        displayName: 'Escanear historial completo'
+        steps:
+          - checkout: self
+            fetchDepth: 0
+          - script: |
+              set -euo pipefail
+              curl -sSfL -o gitleaks.tar.gz \
+                "https://github.com/gitleaks/gitleaks/releases/download/v$(GITLEAKS_VERSION)/gitleaks_$(GITLEAKS_VERSION)_linux_x64.tar.gz"
+              tar -xzf gitleaks.tar.gz gitleaks
+              ./gitleaks detect \
+                --source . \
+                --no-banner \
+                --redact \
+                --report-format sarif \
+                --report-path "$(Build.ArtifactStagingDirectory)/gitleaks.sarif"
+            displayName: 'gitleaks detect'
+          - task: PublishBuildArtifacts@1
+            condition: always()
+            displayName: 'Publicar reporte SARIF'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'reportes-seguridad'
+
+  - stage: BackendGo
+    displayName: 'Go — build, tests y GoSec'
+    dependsOn: []
+    jobs:
+      - job: Go
+        steps:
+          - task: GoTool@0
+            displayName: 'Instalar Go $(GO_VERSION)'
+            inputs:
+              version: '$(GO_VERSION)'
+          - script: |
+              set -euo pipefail
+              if [ -z "$(git ls-files '*.go')" ]; then
+                echo "El módulo Go aún no contiene fuentes; build/test/SAST quedan sin objetivo."
+                exit 0
+              fi
+              go vet ./...
+              go build ./...
+              go test ./... -count=1
+            displayName: 'go vet / build / test'
+          - script: |
+              set -euo pipefail
+              if [ -z "$(git ls-files '*.go')" ]; then
+                echo "Sin fuentes Go; GoSec sin objetivo."
+                exit 0
+              fi
+              go install github.com/securego/gosec/v2/cmd/gosec@latest
+              "`go env GOPATH`/bin/gosec" ./...
+            displayName: 'GoSec (SAST)'
+
+  - stage: ClienteRust
+    displayName: 'Rust — formato y Cargo Audit'
+    dependsOn: []
+    jobs:
+      - job: Rust
+        steps:
+          - script: |
+              set -euo pipefail
+              rustup update --no-self-update stable
+              rustup default stable
+              rustup component add rustfmt
+            displayName: 'Toolchain Rust estable'
+          - script: |
+              set -euo pipefail
+              cd cliente-magistrado/src-tauri
+              cargo fmt --all -- --check
+            displayName: 'cargo fmt --check'
+          - script: |
+              set -euo pipefail
+              cargo install cargo-audit --locked
+              cd cliente-magistrado/src-tauri
+              if [ ! -f Cargo.lock ]; then
+                cargo generate-lockfile
+              fi
+              cargo audit
+            displayName: 'cargo audit'
+
+  - stage: ClienteTS
+    displayName: 'TypeScript — compilación estricta'
+    dependsOn: []
+    jobs:
+      - job: TypeScript
+        steps:
+          - task: NodeTool@0
+            displayName: 'Instalar Node $(NODE_VERSION)'
+            inputs:
+              versionSpec: '$(NODE_VERSION)'
+          - script: |
+              set -euo pipefail
+              cd cliente-magistrado
+              npm ci
+              npx tsc --noEmit
+            displayName: 'npm ci + tsc --noEmit'
