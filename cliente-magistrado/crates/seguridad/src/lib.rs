@@ -6,4 +6,5 @@
 //! memoria), de modo que pueda probarse en aislamiento y auditarse sin arrastrar
 //! el framework de la aplicación.
 
+pub mod claves;
 pub mod entropia;

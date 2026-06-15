@@ -82,6 +82,30 @@ impl FuenteEntropia for FuenteSistema {
     }
 }
 
+// `FuenteSistema` también expone la interfaz `RngCore`/`CryptoRng` delegando en
+// el `OsRng` interno, para que —una vez superada la prueba de salud (SEC-09)—
+// pueda alimentar directamente a frost-ed25519 en la generación y firma de
+// claves (SEC-08, SEC-10) sin filtrar el tipo concreto del CSPRNG.
+impl RngCore for FuenteSistema {
+    fn next_u32(&mut self) -> u32 {
+        self.0.next_u32()
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0.next_u64()
+    }
+
+    fn fill_bytes(&mut self, destino: &mut [u8]) {
+        self.0.fill_bytes(destino)
+    }
+
+    fn try_fill_bytes(&mut self, destino: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.0.try_fill_bytes(destino)
+    }
+}
+
+impl rand_core::CryptoRng for FuenteSistema {}
+
 /// Verifica que `fuente` está disponible y sana antes de usarla para firmar.
 ///
 /// Extrae dos muestras independientes y las rechaza si alguna extracción falla
