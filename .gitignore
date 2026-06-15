@@ -15,6 +15,7 @@ infra-ops/.env
 node_modules/
 cliente-magistrado/dist/
 cliente-magistrado/src-tauri/target/
+cliente-magistrado/crates/*/target/
 
 # --- Sistema operativo / editor ---
 .DS_Store

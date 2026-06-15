@@ -1,0 +1,11 @@
+[package]
+name = "seguridad"
+version = "0.1.0"
+edition = "2021"
+description = "Núcleo de seguridad puro del cliente magistrado: entropía, claves y firma (SEC-08/09/11). Sin dependencias de Tauri ni de la UI."
+
+[dependencies]
+# OsRng: CSPRNG del sistema operativo (regla §7.2, no se implementa RNG propio).
+rand_core = { version = "0.6", features = ["getrandom"] }
+# Borrado seguro de buffers sensibles en memoria (anticipa SEC-11).
+zeroize = "1"
