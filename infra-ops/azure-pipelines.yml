@@ -31,7 +31,7 @@ stages:
         displayName: 'Escanear historial completo'
         steps:
           - checkout: self
-            fetchDepth: 0
+            fetchDepth: "0"
           - script: |
               set -euo pipefail
               curl -sSfL -o gitleaks.tar.gz \

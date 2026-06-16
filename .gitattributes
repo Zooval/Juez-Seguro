@@ -1,0 +1,16 @@
+# Normalización de fin de línea.
+#
+# El repositorio almacena texto con LF y lo entrega como LF en todas las
+# plataformas (incluido Windows). Así se evita que un checkout en Windows
+# convierta a CRLF y que herramientas como gofmt o clippy reporten diferencias
+# falsas de formato. El CI corre en Linux (LF), por lo que esto alinea local y CI.
+* text=auto eol=lf
+
+# Archivos binarios: nunca normalizar el contenido.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary
+*.icns binary
+*.der  binary
+*.zip  binary
