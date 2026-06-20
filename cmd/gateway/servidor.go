@@ -1,0 +1,160 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/identidad"
+	"juezseguro/core/internal/sesion"
+)
+
+// Servidor es la frontera (gateway): une la identificación inicial (SEC-02), la
+// emisión y verificación de credenciales de sesión (SEC-04), el bloqueo por
+// intentos fallidos (SEC-05) y el control de acceso por rol (SEC-01). Sus
+// dependencias son interfaces; los almacenes concretos (Padrón, KV de nonces) los
+// inyecta main.
+type Servidor struct {
+	identificador *identidad.Servicio
+	autenticador  *sesion.Autenticador
+	control       *acceso.ControlIntentos
+	almacenRoles  acceso.AlmacenRoles
+}
+
+// NuevoServidor arma el gateway con sus dependencias.
+func NuevoServidor(id *identidad.Servicio, auth *sesion.Autenticador, control *acceso.ControlIntentos, roles acceso.AlmacenRoles) *Servidor {
+	return &Servidor{identificador: id, autenticador: auth, control: control, almacenRoles: roles}
+}
+
+// Rutas registra los endpoints del gateway.
+func (s *Servidor) Rutas() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /salud", s.salud)
+	mux.HandleFunc("POST /identificacion", s.identificar)
+	mux.HandleFunc("POST /accion", s.accion)
+	return mux
+}
+
+func (s *Servidor) salud(w http.ResponseWriter, _ *http.Request) {
+	responderJSON(w, http.StatusOK, map[string]string{"estado": "ok"})
+}
+
+type peticionIdentificacion struct {
+	Identificador string `json:"identificador"`
+}
+
+type tokenSesion struct {
+	Sujeto string `json:"sujeto"`
+	Nonce  string `json:"nonce"`
+	Firma  string `json:"firma"` // hex
+}
+
+// identificar resuelve la identificación inicial, aplicando el bloqueo temporal
+// (SEC-05) y sin revelar si la cuenta existe (SEC-02). Si la identidad es válida,
+// emite una credencial de sesión firmada (SEC-04).
+func (s *Servidor) identificar(w http.ResponseWriter, r *http.Request) {
+	var pet peticionIdentificacion
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+
+	if s.control.EstaBloqueado(pet.Identificador) {
+		responderError(w, http.StatusTooManyRequests, acceso.MensajeGenerico)
+		return
+	}
+
+	switch s.identificador.Identificar(pet.Identificador) {
+	case identidad.RequiereIdentificacion:
+		responderError(w, http.StatusBadRequest, "se requiere identificación")
+	case identidad.Denegado:
+		if s.control.RegistrarFallo(pet.Identificador) {
+			responderError(w, http.StatusTooManyRequests, acceso.MensajeGenerico)
+		} else {
+			responderError(w, http.StatusUnauthorized, identidad.MensajeGenerico)
+		}
+	case identidad.Identificado:
+		s.control.RegistrarExito(pet.Identificador)
+		nonce := nonceAleatorio()
+		firma := s.autenticador.Firmar(pet.Identificador, nonce)
+		responderJSON(w, http.StatusOK, tokenSesion{
+			Sujeto: pet.Identificador,
+			Nonce:  nonce,
+			Firma:  hex.EncodeToString(firma),
+		})
+	}
+}
+
+type peticionAccion struct {
+	Sujeto  string `json:"sujeto"`
+	Nonce   string `json:"nonce"`
+	Firma   string `json:"firma"` // hex
+	Funcion string `json:"funcion"`
+}
+
+// accion ejecuta una función protegida: verifica la credencial de sesión (SEC-04)
+// y autoriza por rol (SEC-01). Una credencial alterada o reutilizada se rechaza;
+// un rol sin permiso para la función se deniega.
+func (s *Servidor) accion(w http.ResponseWriter, r *http.Request) {
+	var pet peticionAccion
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+
+	firma, err := hex.DecodeString(pet.Firma)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "firma inválida")
+		return
+	}
+	token := sesion.TokenSesion{Sujeto: pet.Sujeto, Nonce: pet.Nonce, Firma: firma}
+	if err := s.autenticador.Verificar(token); err != nil {
+		switch {
+		case errors.Is(err, sesion.ErrReutilizacion):
+			responderError(w, http.StatusUnauthorized, "credencial reutilizada; sesión cerrada")
+		case errors.Is(err, sesion.ErrTokenAlterado):
+			responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
+		default:
+			responderError(w, http.StatusBadRequest, "credencial incompleta")
+		}
+		return
+	}
+
+	rol, ok := s.almacenRoles.RolDe(pet.Sujeto)
+	if !ok {
+		responderError(w, http.StatusForbidden, "sin rol asignado")
+		return
+	}
+	if err := acceso.Autorizar(rol, acceso.Funcion(pet.Funcion)); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para esta función")
+		return
+	}
+	responderJSON(w, http.StatusOK, map[string]string{
+		"estado":  "autorizado",
+		"rol":     string(rol),
+		"funcion": pet.Funcion,
+	})
+}
+
+func nonceAleatorio() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func decodificar(w http.ResponseWriter, r *http.Request, destino any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(destino)
+}
+
+func responderJSON(w http.ResponseWriter, codigo int, cuerpo any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(codigo)
+	_ = json.NewEncoder(w).Encode(cuerpo)
+}
+
+func responderError(w http.ResponseWriter, codigo int, mensaje string) {
+	responderJSON(w, codigo, map[string]string{"error": mensaje})
+}
