@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/identidad"
+	"juezseguro/core/internal/mensajeria"
 	"juezseguro/core/internal/sesion"
 )
 
@@ -34,6 +36,10 @@ func main() {
 	control := acceso.NuevoControlIntentos(time.Now, sink)
 
 	servidor := NuevoServidor(identificador, autenticador, control, roles)
+	if cierre := conectarNats(servidor); cierre != nil {
+		defer cierre()
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + puerto,
 		Handler:           servidor.Rutas(),
@@ -66,6 +72,34 @@ func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria) {
 	p.registrar("admin@tribunal")
 	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
 	r.AsignarRol("admin@tribunal", acceso.RolAdministrador)
+}
+
+// conectarNats habilita la emisión de fallos por JetStream si NATS está
+// configurado (mTLS). Devuelve la función de cierre, o nil si no se configuró.
+func conectarNats(servidor *Servidor) func() {
+	url := os.Getenv("NATS_URL")
+	if url == "" {
+		log.Println("gateway: NATS no configurado; POST /fallos deshabilitado")
+		return nil
+	}
+	tlsCfg, err := mensajeria.CargarConfigTLS(requerirEnv("NATS_CA"), requerirEnv("NATS_CERT"), requerirEnv("NATS_KEY"))
+	if err != nil {
+		log.Fatalf("gateway: configuración TLS de NATS: %v", err)
+	}
+	conn, err := mensajeria.Conectar(url, "gateway", tlsCfg)
+	if err != nil {
+		log.Fatalf("gateway: conectando a NATS: %v", err)
+	}
+	flujo, err := conn.JetStream()
+	if err != nil {
+		log.Fatalf("gateway: JetStream: %v", err)
+	}
+	if err := flujo.AsegurarStream(contracts.StreamFallos, contracts.AsuntoComodin); err != nil {
+		log.Fatalf("gateway: asegurando stream: %v", err)
+	}
+	servidor.ConPublicador(flujo, contracts.AsuntoEntrada)
+	log.Println("gateway: conectado a NATS; emisión de fallos habilitada")
+	return func() { _ = conn.Cerrar() }
 }
 
 func requerirEnv(clave string) string {
