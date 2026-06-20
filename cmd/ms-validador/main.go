@@ -14,7 +14,9 @@ import (
 	"os/signal"
 	"time"
 
+	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/crypto"
+	"juezseguro/core/internal/mensajeria"
 )
 
 func main() {
@@ -27,6 +29,10 @@ func main() {
 	}
 
 	servidor := NuevoServidor(crypto.VerificadorEd25519{}, claveTribunal)
+	if cierre := conectarNats(claveTribunal); cierre != nil {
+		defer cierre()
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + puerto,
 		Handler:           servidor.Rutas(),
@@ -50,6 +56,41 @@ func main() {
 	if err := srv.Shutdown(ctxApagado); err != nil {
 		log.Printf("ms-validador: error al apagar: %v", err)
 	}
+}
+
+// conectarNats activa el consumo de fallos.entrada por JetStream si NATS está
+// configurado. Cada fallo válido se reenvía a fallos.validados.
+func conectarNats(claveTribunal []byte) func() {
+	url := os.Getenv("NATS_URL")
+	if url == "" {
+		log.Println("ms-validador: NATS no configurado; solo HTTP")
+		return nil
+	}
+	tlsCfg, err := mensajeria.CargarConfigTLS(requerirEnv("NATS_CA"), requerirEnv("NATS_CERT"), requerirEnv("NATS_KEY"))
+	if err != nil {
+		log.Fatalf("ms-validador: configuración TLS de NATS: %v", err)
+	}
+	conn, err := mensajeria.Conectar(url, "ms-validador", tlsCfg)
+	if err != nil {
+		log.Fatalf("ms-validador: conectando a NATS: %v", err)
+	}
+	flujo, err := conn.JetStream()
+	if err != nil {
+		log.Fatalf("ms-validador: JetStream: %v", err)
+	}
+	if err := flujo.AsegurarStream(contracts.StreamFallos, contracts.AsuntoComodin); err != nil {
+		log.Fatalf("ms-validador: asegurando stream: %v", err)
+	}
+	verificador := crypto.VerificadorEd25519{}
+	if _, err := flujo.Consumir(contracts.AsuntoEntrada, contracts.DurableValidador, func(datos []byte) error {
+		return procesarFalloEntrante(datos, verificador, claveTribunal, func(validado []byte) error {
+			return flujo.Publicar(contracts.AsuntoValidados, validado)
+		})
+	}); err != nil {
+		log.Fatalf("ms-validador: registrando consumidor: %v", err)
+	}
+	log.Println("ms-validador: consumiendo fallos.entrada")
+	return func() { _ = conn.Cerrar() }
 }
 
 func requerirEnv(clave string) string {

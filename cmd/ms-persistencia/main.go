@@ -17,7 +17,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/crypto"
+	"juezseguro/core/internal/mensajeria"
 	"juezseguro/core/internal/persistencia"
 )
 
@@ -39,6 +41,9 @@ func main() {
 
 	repo := persistencia.NuevoRepositorioPostgres(pool)
 	servidor := NuevoServidor(repo, crypto.VerificadorEd25519{}, claveTribunal)
+	if cierre := conectarNats(repo); cierre != nil {
+		defer cierre()
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + puerto,
@@ -63,6 +68,38 @@ func main() {
 	if err := srv.Shutdown(ctxApagado); err != nil {
 		log.Printf("ms-persistencia: error al apagar: %v", err)
 	}
+}
+
+// conectarNats activa el consumo de fallos.validados por JetStream si NATS está
+// configurado. Cada fallo validado se persiste en el ledger.
+func conectarNats(repo persistencia.RepositorioFallos) func() {
+	url := os.Getenv("NATS_URL")
+	if url == "" {
+		log.Println("ms-persistencia: NATS no configurado; solo HTTP")
+		return nil
+	}
+	tlsCfg, err := mensajeria.CargarConfigTLS(requerirEnv("NATS_CA"), requerirEnv("NATS_CERT"), requerirEnv("NATS_KEY"))
+	if err != nil {
+		log.Fatalf("ms-persistencia: configuración TLS de NATS: %v", err)
+	}
+	conn, err := mensajeria.Conectar(url, "ms-persistencia", tlsCfg)
+	if err != nil {
+		log.Fatalf("ms-persistencia: conectando a NATS: %v", err)
+	}
+	flujo, err := conn.JetStream()
+	if err != nil {
+		log.Fatalf("ms-persistencia: JetStream: %v", err)
+	}
+	if err := flujo.AsegurarStream(contracts.StreamFallos, contracts.AsuntoComodin); err != nil {
+		log.Fatalf("ms-persistencia: asegurando stream: %v", err)
+	}
+	if _, err := flujo.Consumir(contracts.AsuntoValidados, contracts.DurablePersistencia, func(datos []byte) error {
+		return procesarFalloValidado(context.Background(), datos, repo)
+	}); err != nil {
+		log.Fatalf("ms-persistencia: registrando consumidor: %v", err)
+	}
+	log.Println("ms-persistencia: consumiendo fallos.validados")
+	return func() { _ = conn.Cerrar() }
 }
 
 func requerirEnv(clave string) string {

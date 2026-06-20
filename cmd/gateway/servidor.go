@@ -8,9 +8,16 @@ import (
 	"net/http"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
 )
+
+// Publicador encola un mensaje para procesamiento asíncrono. Lo implementa el
+// flujo JetStream; se inyecta opcionalmente para habilitar la emisión de fallos.
+type Publicador interface {
+	Publicar(asunto string, datos []byte) error
+}
 
 // Servidor es la frontera (gateway): une la identificación inicial (SEC-02), la
 // emisión y verificación de credenciales de sesión (SEC-04), el bloqueo por
@@ -22,11 +29,20 @@ type Servidor struct {
 	autenticador  *sesion.Autenticador
 	control       *acceso.ControlIntentos
 	almacenRoles  acceso.AlmacenRoles
+	publicador    Publicador // opcional; nil deshabilita POST /fallos
+	asuntoEntrada string
 }
 
 // NuevoServidor arma el gateway con sus dependencias.
 func NuevoServidor(id *identidad.Servicio, auth *sesion.Autenticador, control *acceso.ControlIntentos, roles acceso.AlmacenRoles) *Servidor {
 	return &Servidor{identificador: id, autenticador: auth, control: control, almacenRoles: roles}
+}
+
+// ConPublicador habilita la emisión de fallos encolándolos en el asunto dado.
+func (s *Servidor) ConPublicador(p Publicador, asunto string) *Servidor {
+	s.publicador = p
+	s.asuntoEntrada = asunto
+	return s
 }
 
 // Rutas registra los endpoints del gateway.
@@ -35,7 +51,60 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("GET /salud", s.salud)
 	mux.HandleFunc("POST /identificacion", s.identificar)
 	mux.HandleFunc("POST /accion", s.accion)
+	mux.HandleFunc("POST /fallos", s.emitirFallo)
 	return mux
+}
+
+type peticionEmitirFallo struct {
+	Sesion tokenSesion          `json:"sesion"`
+	Fallo  contracts.SobreFallo `json:"fallo"`
+}
+
+// emitirFallo autoriza la emisión (sesión válida + rol juez) y encola el fallo
+// firmado para su validación y persistencia asíncronas. No verifica la firma de
+// grupo: eso es trabajo del validador.
+func (s *Servidor) emitirFallo(w http.ResponseWriter, r *http.Request) {
+	if s.publicador == nil {
+		responderError(w, http.StatusServiceUnavailable, "mensajería no disponible")
+		return
+	}
+
+	var pet peticionEmitirFallo
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+
+	firma, err := hex.DecodeString(pet.Sesion.Firma)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
+		return
+	}
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
+		return
+	}
+
+	rol, ok := s.almacenRoles.RolDe(pet.Sesion.Sujeto)
+	if !ok {
+		responderError(w, http.StatusForbidden, "sin rol asignado")
+		return
+	}
+	if err := acceso.Autorizar(rol, acceso.FuncEmitirFallo); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para emitir fallos")
+		return
+	}
+
+	datos, err := pet.Fallo.Serializar()
+	if err != nil {
+		responderError(w, http.StatusInternalServerError, "no se pudo serializar el fallo")
+		return
+	}
+	if err := s.publicador.Publicar(s.asuntoEntrada, datos); err != nil {
+		responderError(w, http.StatusBadGateway, "no se pudo encolar el fallo")
+		return
+	}
+	responderJSON(w, http.StatusAccepted, map[string]string{"estado": "encolado", "id": pet.Fallo.Nonce})
 }
 
 func (s *Servidor) salud(w http.ResponseWriter, _ *http.Request) {
