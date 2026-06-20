@@ -3,6 +3,7 @@ package persistencia
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -81,5 +82,32 @@ func TestGuardarFalloInvalidoSePropagaError(t *testing.T) {
 	invalido := domain.Fallo{ID: "x", DocumentoCifrado: []byte("doc")}
 	if err := repo.Guardar(context.Background(), invalido); err == nil {
 		t.Fatal("se esperaba error de validación de dominio")
+	}
+}
+
+func TestLedgerEnMemoriaSeEncadenaYVerifica(t *testing.T) {
+	repo := NuevoRepositorioMemoria(time.Now)
+	for i := 1; i <= 3; i++ {
+		f := domain.Fallo{
+			ID:               fmt.Sprintf("blk-%d", i),
+			DocumentoCifrado: []byte(fmt.Sprintf("doc-%d", i)),
+			PruebaFirmaGrupo: []byte(fmt.Sprintf("firma-%d", i)),
+		}
+		if err := repo.Guardar(context.Background(), f); err != nil {
+			t.Fatalf("guardando bloque %d: %v", i, err)
+		}
+	}
+	if err := repo.VerificarLedger(context.Background()); err != nil {
+		t.Fatalf("el ledger en memoria debería ser válido: %v", err)
+	}
+	got, err := repo.ObtenerPorID(context.Background(), "blk-3")
+	if err != nil {
+		t.Fatalf("obteniendo bloque 3: %v", err)
+	}
+	if got.Posicion != 3 {
+		t.Fatalf("posición esperada 3, fue %d", got.Posicion)
+	}
+	if got.HashBloque == ([32]byte{}) {
+		t.Fatal("el bloque debería tener hash de bloque calculado")
 	}
 }

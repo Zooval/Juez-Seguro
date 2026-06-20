@@ -19,24 +19,31 @@ import (
 // ErrFalloNoEncontrado se devuelve al consultar un fallo inexistente.
 var ErrFalloNoEncontrado = errors.New("persistencia: fallo no encontrado")
 
-// FalloAlmacenado es la vista de un fallo persistido: documento, prueba y recibo
-// (hash + marca de tiempo). NO contiene —ni puede contener— identidad del
-// emisor.
+// FalloAlmacenado es la vista de un fallo persistido: documento, prueba, recibo
+// (hash) y su posición/enlace en el ledger encadenado (SEC-24). NO contiene —ni
+// puede contener— identidad del emisor.
 type FalloAlmacenado struct {
 	ID               string
 	DocumentoCifrado []byte
 	PruebaFirmaGrupo []byte
 	HashDocumento    [32]byte
+	Posicion         int64
+	HashAnterior     [32]byte
+	HashBloque       [32]byte
 	CreadoEn         time.Time
 }
 
-// RepositorioFallos persiste y consulta fallos anónimos.
+// RepositorioFallos persiste y consulta fallos anónimos como un ledger
+// encadenado.
 type RepositorioFallos interface {
-	// Guardar almacena un fallo, calculando su hash de integridad. Nunca recibe
-	// ni almacena identidad del emisor.
+	// Guardar almacena un fallo como nuevo bloque del ledger, enlazándolo con el
+	// hash del bloque anterior (SEC-24). Nunca recibe ni almacena identidad.
 	Guardar(ctx context.Context, f domain.Fallo) error
 	// ObtenerPorID devuelve la vista pública del fallo, o ErrFalloNoEncontrado.
 	ObtenerPorID(ctx context.Context, id string) (FalloAlmacenado, error)
+	// VerificarLedger recorre el ledger completo y comprueba la continuidad
+	// criptográfica de la cadena; devuelve ErrCadenaRota si fue alterado (SEC-24).
+	VerificarLedger(ctx context.Context) error
 }
 
 // hashDe calcula el hash de integridad del documento de un fallo.
@@ -49,6 +56,7 @@ func hashDe(f domain.Fallo) [32]byte {
 type RepositorioMemoria struct {
 	mu     sync.Mutex
 	fallos map[string]FalloAlmacenado
+	orden  []string // ids en orden de inserción: define la cadena del ledger
 	reloj  func() time.Time
 }
 
@@ -61,21 +69,35 @@ func NuevoRepositorioMemoria(reloj func() time.Time) *RepositorioMemoria {
 	}
 }
 
-// Guardar valida los invariantes del fallo y lo almacena con su hash de
-// integridad.
+// Guardar valida el fallo y lo añade como nuevo bloque del ledger, enlazándolo
+// con el hash del bloque anterior (SEC-24).
 func (r *RepositorioMemoria) Guardar(_ context.Context, f domain.Fallo) error {
 	if err := f.Validar(); err != nil {
 		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	anterior := hashGenesis
+	posicion := int64(1)
+	if n := len(r.orden); n > 0 {
+		ultimo := r.fallos[r.orden[n-1]]
+		anterior = ultimo.HashBloque
+		posicion = ultimo.Posicion + 1
+	}
+
+	hashDoc := hashDe(f)
 	r.fallos[f.ID] = FalloAlmacenado{
 		ID:               f.ID,
 		DocumentoCifrado: f.DocumentoCifrado,
 		PruebaFirmaGrupo: f.PruebaFirmaGrupo,
-		HashDocumento:    hashDe(f),
+		HashDocumento:    hashDoc,
+		Posicion:         posicion,
+		HashAnterior:     anterior,
+		HashBloque:       HashBloque(hashDoc, f.PruebaFirmaGrupo, anterior),
 		CreadoEn:         r.reloj(),
 	}
+	r.orden = append(r.orden, f.ID)
 	return nil
 }
 
@@ -88,4 +110,23 @@ func (r *RepositorioMemoria) ObtenerPorID(_ context.Context, id string) (FalloAl
 		return FalloAlmacenado{}, ErrFalloNoEncontrado
 	}
 	return f, nil
+}
+
+// VerificarLedger recorre el ledger en orden y comprueba su continuidad
+// criptográfica (SEC-24).
+func (r *RepositorioMemoria) VerificarLedger(_ context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	bloques := make([]BloqueLedger, 0, len(r.orden))
+	for _, id := range r.orden {
+		f := r.fallos[id]
+		bloques = append(bloques, BloqueLedger{
+			Posicion:      f.Posicion,
+			HashDocumento: f.HashDocumento,
+			KeyImage:      f.PruebaFirmaGrupo,
+			HashAnterior:  f.HashAnterior,
+			HashBloque:    f.HashBloque,
+		})
+	}
+	return VerificarCadena(bloques)
 }

@@ -1,14 +1,17 @@
 //go:build integration
 
-// Prueba de integración de SEC-12: requiere el stack de docker-compose (la base
-// de FALLOS con mTLS) y los certificados de desarrollo. No corre en el CI
-// estándar; se ejecuta con:
+// Pruebas de integración de SEC-12 (anonimato) y SEC-24 (ledger): requieren el
+// stack de docker-compose (base de FALLOS con mTLS) y los certificados de
+// desarrollo. No corren en el CI estándar; se ejecutan con:
 //
 //	go test -tags integration ./internal/persistencia/
 package persistencia
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -19,49 +22,65 @@ import (
 	"juezseguro/core/internal/domain"
 )
 
-const cadenaConexionFallos = "host=localhost port=5433 dbname=fallos user=fallos_admin password=dev_fallos_admin_cambiar " +
-	"sslmode=verify-full " +
+const tls = "sslmode=verify-full " +
 	"sslrootcert=../../infra-ops/certs/ca.crt " +
 	"sslcert=../../infra-ops/certs/client/client.crt " +
 	"sslkey=../../infra-ops/certs/client/client.key"
 
-func conectar(t *testing.T) *pgxpool.Pool {
+// cadenaAdmin: rol dueño, usado solo para migraciones y para simular un DBA.
+const cadenaAdmin = "host=localhost port=5433 dbname=fallos user=fallos_admin password=dev_fallos_admin_cambiar " + tls
+
+// cadenaApp: rol de aplicación de MÍNIMO PRIVILEGIO (SELECT/INSERT), el que usa
+// el microservicio en producción — nunca el superusuario.
+const cadenaApp = "host=localhost port=5433 dbname=fallos user=fallos_app password=dev_fallos_app_cambiar " + tls
+
+var migraciones = []string{
+	"../../infra-ops/postgres/migrations/0001_fallos.sql",
+	"../../infra-ops/postgres/migrations/0002_ledger.sql",
+}
+
+func conectarComo(t *testing.T, cadena string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := pgxpool.New(context.Background(), cadenaConexionFallos)
+	pool, err := pgxpool.New(context.Background(), cadena)
 	if err != nil {
 		t.Fatalf("conectando a PostgreSQL por mTLS: %v", err)
 	}
 	return pool
 }
 
-// aplicarMigracion ejecuta la migración 0001, quitando las metacomandos de psql
-// (líneas que comienzan con '\') que pgx no interpreta.
-func aplicarMigracion(t *testing.T, pool *pgxpool.Pool) {
+// aplicarMigraciones ejecuta las migraciones como dueño, quitando las
+// metacomandos de psql (líneas que comienzan con '\') que pgx no interpreta.
+func aplicarMigraciones(t *testing.T, admin *pgxpool.Pool) {
 	t.Helper()
-	bruto, err := os.ReadFile("../../infra-ops/postgres/migrations/0001_fallos.sql")
-	if err != nil {
-		t.Fatalf("leyendo migración: %v", err)
-	}
-	var lineas []string
-	for _, l := range strings.Split(string(bruto), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "\\") {
-			continue
+	for _, archivo := range migraciones {
+		bruto, err := os.ReadFile(archivo)
+		if err != nil {
+			t.Fatalf("leyendo %s: %v", archivo, err)
 		}
-		lineas = append(lineas, l)
-	}
-	if _, err := pool.Exec(context.Background(), strings.Join(lineas, "\n")); err != nil {
-		t.Fatalf("aplicando migración: %v", err)
+		var lineas []string
+		for _, l := range strings.Split(string(bruto), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "\\") {
+				continue
+			}
+			lineas = append(lineas, l)
+		}
+		if _, err := admin.Exec(context.Background(), strings.Join(lineas, "\n")); err != nil {
+			t.Fatalf("aplicando %s: %v", archivo, err)
+		}
 	}
 }
 
 func TestPersistenciaAnonimaRoundTrip(t *testing.T) {
-	pool := conectar(t)
-	defer pool.Close()
-	aplicarMigracion(t, pool)
+	admin := conectarComo(t, cadenaAdmin)
+	aplicarMigraciones(t, admin)
+	admin.Close()
 
-	repo := NuevoRepositorioPostgres(pool)
+	app := conectarComo(t, cadenaApp)
+	defer app.Close()
+
+	repo := NuevoRepositorioPostgres(app)
 	f := domain.Fallo{
-		ID:               "test-" + time.Now().Format("150405.000000"),
+		ID:               "rt-" + time.Now().Format("150405.000000"),
 		DocumentoCifrado: []byte("documento-cifrado-de-prueba"),
 		PruebaFirmaGrupo: []byte("prueba-firma-grupo"),
 	}
@@ -81,15 +100,90 @@ func TestPersistenciaAnonimaRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEsquemaSinColumnasDeIdentidad es la prueba fuerte de SEC-12 a nivel de base
-// de datos: inspecciona las columnas reales de la tabla y verifica que ninguna
-// pueda contener identidad del juez emisor.
-func TestEsquemaSinColumnasDeIdentidad(t *testing.T) {
-	pool := conectar(t)
-	defer pool.Close()
-	aplicarMigracion(t, pool)
+// TestRolAppRespetaMinimoPrivilegio prueba en vivo el mínimo privilegio: el rol
+// de aplicación puede insertar y consultar, pero NO actualizar ni borrar.
+func TestRolAppRespetaMinimoPrivilegio(t *testing.T) {
+	admin := conectarComo(t, cadenaAdmin)
+	aplicarMigraciones(t, admin)
+	admin.Close()
 
-	filas, err := pool.Query(context.Background(),
+	app := conectarComo(t, cadenaApp)
+	defer app.Close()
+	ctx := context.Background()
+	id := "lp-" + time.Now().Format("150405.000000")
+
+	if _, err := app.Exec(ctx,
+		`INSERT INTO fallos.fallos (id, documento_cifrado, prueba_firma_grupo, hash_documento, posicion, hash_anterior, hash_bloque)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		id, []byte("doc"), []byte("prueba"), make([]byte, 32), 999999, make([]byte, 32), make([]byte, 32)); err != nil {
+		t.Fatalf("el rol app debería poder INSERT: %v", err)
+	}
+	var n int
+	if err := app.QueryRow(ctx, `SELECT count(*) FROM fallos.fallos WHERE id = $1`, id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("el rol app debería poder SELECT: err=%v n=%d", err, n)
+	}
+	if _, err := app.Exec(ctx, `UPDATE fallos.fallos SET documento_cifrado = $1 WHERE id = $2`, []byte("x"), id); err == nil {
+		t.Fatal("el rol app NO debería poder UPDATE (mínimo privilegio / append-only)")
+	}
+	if _, err := app.Exec(ctx, `DELETE FROM fallos.fallos WHERE id = $1`, id); err == nil {
+		t.Fatal("el rol app NO debería poder DELETE (mínimo privilegio / append-only)")
+	}
+}
+
+// TestLedgerDetectaAlteracionDeDBA es la prueba estrella de SEC-24: aunque un DBA
+// con privilegios de superusuario altere un fallo histórico, la verificación del
+// ledger detecta la ruptura de la cadena.
+func TestLedgerDetectaAlteracionDeDBA(t *testing.T) {
+	ctx := context.Background()
+	admin := conectarComo(t, cadenaAdmin)
+	defer admin.Close()
+	aplicarMigraciones(t, admin)
+	if _, err := admin.Exec(ctx, `TRUNCATE fallos.fallos`); err != nil {
+		t.Fatalf("limpiando tabla para un ledger determinista: %v", err)
+	}
+
+	app := conectarComo(t, cadenaApp)
+	defer app.Close()
+	repo := NuevoRepositorioPostgres(app)
+
+	for i := 1; i <= 3; i++ {
+		f := domain.Fallo{
+			ID:               fmt.Sprintf("blk-%d", i),
+			DocumentoCifrado: []byte(fmt.Sprintf("doc-%d", i)),
+			PruebaFirmaGrupo: []byte(fmt.Sprintf("firma-%d", i)),
+		}
+		if err := repo.Guardar(ctx, f); err != nil {
+			t.Fatalf("guardando bloque %d: %v", i, err)
+		}
+	}
+
+	if err := repo.VerificarLedger(ctx); err != nil {
+		t.Fatalf("la cadena recién creada debería ser válida: %v", err)
+	}
+
+	// Un DBA malicioso (superusuario) altera el hash de un fallo histórico.
+	if _, err := admin.Exec(ctx,
+		`UPDATE fallos.fallos SET hash_documento = $1 WHERE id = $2`,
+		bytes.Repeat([]byte{0xAB}, 32), "blk-1"); err != nil {
+		t.Fatalf("simulando alteración del DBA: %v", err)
+	}
+
+	if err := repo.VerificarLedger(ctx); !errors.Is(err, ErrCadenaRota) {
+		t.Fatalf("la alteración del DBA debió romper la cadena; se obtuvo %v", err)
+	}
+}
+
+// TestEsquemaSinColumnasDeIdentidad inspecciona las columnas reales de la tabla
+// y verifica que ninguna pueda contener identidad del juez emisor (SEC-12).
+func TestEsquemaSinColumnasDeIdentidad(t *testing.T) {
+	admin := conectarComo(t, cadenaAdmin)
+	aplicarMigraciones(t, admin)
+	admin.Close()
+
+	app := conectarComo(t, cadenaApp)
+	defer app.Close()
+
+	filas, err := app.Query(context.Background(),
 		`SELECT column_name FROM information_schema.columns
 		 WHERE table_schema = 'fallos' AND table_name = 'fallos'`)
 	if err != nil {
