@@ -1,22 +1,34 @@
 import { invoke } from "@tauri-apps/api/core";
 
-let greetInputEl: HTMLInputElement | null;
-let greetMsgEl: HTMLElement | null;
+function mostrar(texto: string) {
+  const el = document.querySelector("#resultado");
+  if (el) el.textContent = texto;
+}
 
-async function greet() {
-  if (greetMsgEl && greetInputEl) {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsgEl.textContent = await invoke("greet", {
-      name: greetInputEl.value,
-    });
+// SEC-09: pide al núcleo que verifique la fuente de entropía del sistema.
+async function verificarEntropia() {
+  try {
+    await invoke("verificar_entropia");
+    mostrar("✅ SEC-09: la fuente de entropía está disponible y sana.");
+  } catch (e) {
+    mostrar(`❌ SEC-09: entropía insuficiente → ${e}`);
+  }
+}
+
+// SEC-08/11: genera el par de claves localmente y muestra la pública para el
+// Padrón. La privada nunca sale del cliente y se purga de memoria.
+async function generarClaves() {
+  try {
+    const publica = await invoke<string>("generar_par_de_claves");
+    mostrar(
+      `✅ SEC-08/11: par generado.\n\nClave pública (hex) para registrar en el Padrón:\n${publica}\n\n(La clave privada nunca salió del cliente y se purgó de memoria.)`,
+    );
+  } catch (e) {
+    mostrar(`❌ SEC-08: ${e}`);
   }
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  greetInputEl = document.querySelector("#greet-input");
-  greetMsgEl = document.querySelector("#greet-msg");
-  document.querySelector("#greet-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    greet();
-  });
+  document.querySelector("#btn-entropia")?.addEventListener("click", verificarEntropia);
+  document.querySelector("#btn-claves")?.addEventListener("click", generarClaves);
 });
