@@ -11,45 +11,85 @@ import (
 	"juezseguro/core/internal/domain"
 )
 
-// RepositorioPostgres persiste fallos en PostgreSQL. Todas las consultas son
-// parametrizadas (sin concatenación de cadenas): inmunes a inyección SQL.
+// ledgerLockID identifica el lock de aviso transaccional que serializa los
+// append al ledger, evitando bifurcaciones de la cadena ante inserciones
+// concurrentes.
+const ledgerLockID int64 = 0x1ED6FA110
+
+// RepositorioPostgres persiste fallos en PostgreSQL como un ledger encadenado.
+// Todas las consultas son parametrizadas (sin concatenación): inmunes a
+// inyección SQL.
 type RepositorioPostgres struct {
 	pool *pgxpool.Pool
 }
 
 // NuevoRepositorioPostgres construye el repositorio sobre un pool de conexiones.
+// En producción el pool se conecta con el rol de aplicación de mínimo privilegio
+// (SELECT/INSERT), nunca con el superusuario.
 func NuevoRepositorioPostgres(pool *pgxpool.Pool) *RepositorioPostgres {
 	return &RepositorioPostgres{pool: pool}
 }
 
-// Guardar inserta el fallo y su hash de integridad. No persiste identidad alguna
-// del emisor (la tabla no tiene columnas para ello, SEC-12).
+// Guardar inserta el fallo como nuevo bloque del ledger dentro de una
+// transacción: toma un lock de aviso, lee el último bloque, calcula
+// hash_bloque = HashBloque(hash_documento, prueba, hash_anterior) y lo enlaza
+// (SEC-24). No persiste identidad alguna del emisor (SEC-12).
 func (r *RepositorioPostgres) Guardar(ctx context.Context, f domain.Fallo) error {
 	if err := f.Validar(); err != nil {
 		return err
 	}
-	h := hashDe(f)
-	_, err := r.pool.Exec(ctx,
-		`INSERT INTO fallos.fallos (id, documento_cifrado, prueba_firma_grupo, hash_documento)
-		 VALUES ($1, $2, $3, $4)`,
-		f.ID, f.DocumentoCifrado, f.PruebaFirmaGrupo, h[:],
-	)
+	hashDoc := hashDe(f)
+
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("persistencia: iniciando transacción: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, ledgerLockID); err != nil {
+		return fmt.Errorf("persistencia: bloqueo del ledger: %w", err)
+	}
+
+	posicion := int64(1)
+	hashAnterior := hashGenesis
+	var posUltimo int64
+	var hashBloqueUltimo []byte
+	err = tx.QueryRow(ctx,
+		`SELECT posicion, hash_bloque FROM fallos.fallos
+		 WHERE posicion IS NOT NULL ORDER BY posicion DESC LIMIT 1`,
+	).Scan(&posUltimo, &hashBloqueUltimo)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Primer bloque: hashAnterior queda en génesis (ceros).
+	case err != nil:
+		return fmt.Errorf("persistencia: leyendo el último bloque: %w", err)
+	default:
+		posicion = posUltimo + 1
+		copy(hashAnterior[:], hashBloqueUltimo)
+	}
+
+	hashBloque := HashBloque(hashDoc, f.PruebaFirmaGrupo, hashAnterior)
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO fallos.fallos
+		   (id, documento_cifrado, prueba_firma_grupo, hash_documento, posicion, hash_anterior, hash_bloque)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		f.ID, f.DocumentoCifrado, f.PruebaFirmaGrupo, hashDoc[:], posicion, hashAnterior[:], hashBloque[:],
+	); err != nil {
 		return fmt.Errorf("persistencia: guardando fallo: %w", err)
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
-// ObtenerPorID consulta un fallo por su identificador, devolviendo solo
-// documento, prueba, hash y marca de tiempo (sin identidad).
+// ObtenerPorID consulta un fallo por su identificador, devolviendo documento,
+// prueba, hashes del ledger y marca de tiempo (sin identidad).
 func (r *RepositorioPostgres) ObtenerPorID(ctx context.Context, id string) (FalloAlmacenado, error) {
 	var fa FalloAlmacenado
-	var hash []byte
+	var hashDoc, hashAnt, hashBlo []byte
 	err := r.pool.QueryRow(ctx,
-		`SELECT id, documento_cifrado, prueba_firma_grupo, hash_documento, creado_en
+		`SELECT id, documento_cifrado, prueba_firma_grupo, hash_documento, posicion, hash_anterior, hash_bloque, creado_en
 		 FROM fallos.fallos WHERE id = $1`,
 		id,
-	).Scan(&fa.ID, &fa.DocumentoCifrado, &fa.PruebaFirmaGrupo, &hash, &fa.CreadoEn)
+	).Scan(&fa.ID, &fa.DocumentoCifrado, &fa.PruebaFirmaGrupo, &hashDoc, &fa.Posicion, &hashAnt, &hashBlo, &fa.CreadoEn)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FalloAlmacenado{}, ErrFalloNoEncontrado
@@ -58,9 +98,38 @@ func (r *RepositorioPostgres) ObtenerPorID(ctx context.Context, id string) (Fall
 		return FalloAlmacenado{}, fmt.Errorf("persistencia: consultando fallo: %w", err)
 	}
 
-	if len(hash) != len(fa.HashDocumento) {
-		return FalloAlmacenado{}, fmt.Errorf("persistencia: hash de longitud inesperada (%d bytes)", len(hash))
-	}
-	copy(fa.HashDocumento[:], hash)
+	copy(fa.HashDocumento[:], hashDoc)
+	copy(fa.HashAnterior[:], hashAnt)
+	copy(fa.HashBloque[:], hashBlo)
 	return fa, nil
+}
+
+// VerificarLedger recorre todo el ledger en orden de posición y comprueba su
+// continuidad criptográfica (SEC-24). Devuelve ErrCadenaRota si algún bloque
+// histórico fue alterado.
+func (r *RepositorioPostgres) VerificarLedger(ctx context.Context) error {
+	filas, err := r.pool.Query(ctx,
+		`SELECT posicion, hash_documento, prueba_firma_grupo, hash_anterior, hash_bloque
+		 FROM fallos.fallos WHERE posicion IS NOT NULL ORDER BY posicion ASC`)
+	if err != nil {
+		return fmt.Errorf("persistencia: leyendo el ledger: %w", err)
+	}
+	defer filas.Close()
+
+	var bloques []BloqueLedger
+	for filas.Next() {
+		var b BloqueLedger
+		var hashDoc, hashAnt, hashBlo []byte
+		if err := filas.Scan(&b.Posicion, &hashDoc, &b.KeyImage, &hashAnt, &hashBlo); err != nil {
+			return fmt.Errorf("persistencia: leyendo bloque: %w", err)
+		}
+		copy(b.HashDocumento[:], hashDoc)
+		copy(b.HashAnterior[:], hashAnt)
+		copy(b.HashBloque[:], hashBlo)
+		bloques = append(bloques, b)
+	}
+	if err := filas.Err(); err != nil {
+		return fmt.Errorf("persistencia: recorriendo el ledger: %w", err)
+	}
+	return VerificarCadena(bloques)
 }
