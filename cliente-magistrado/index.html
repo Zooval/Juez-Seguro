@@ -9,16 +9,38 @@
   </head>
 
   <body>
-    <main class="container">
-      <h1>El Juez Seguro</h1>
-      <p>Cliente del Magistrado — validación del núcleo de seguridad (SEC-08/09/11).</p>
+    <main class="app">
+      <header class="cabecera">
+        <h1>El Juez Seguro</h1>
+        <span class="subtitulo">Cliente del Magistrado</span>
+      </header>
 
-      <div class="row">
-        <button id="btn-entropia" type="button">Verificar entropía (SEC-09)</button>
-        <button id="btn-claves" type="button">Generar par de claves (SEC-08)</button>
-      </div>
+      <!-- Sesión -->
+      <section class="tarjeta" id="panel-login">
+        <h2>Acceso</h2>
+        <p class="ayuda">Inicie sesión para redactar y firmar fallos. La clave privada se genera localmente y nunca sale de este equipo.</p>
+        <div class="fila">
+          <input id="entrada-sujeto" placeholder="identificador del magistrado (p. ej. juez.azul@tribunal)" />
+          <button id="btn-iniciar" type="button">Iniciar sesión</button>
+        </div>
+      </section>
 
-      <pre id="resultado" style="text-align:left; white-space:pre-wrap; word-break:break-all;"></pre>
+      <section class="tarjeta oculto" id="panel-sesion">
+        <h2>Sesión activa</h2>
+        <p>Magistrado: <strong id="txt-sujeto"></strong></p>
+        <p class="clave">Clave pública (Padrón): <code id="txt-clave"></code></p>
+        <button id="btn-cerrar" type="button" class="secundario">Cerrar sesión</button>
+      </section>
+
+      <!-- Emisión de fallo -->
+      <section class="tarjeta" id="panel-fallo">
+        <h2>Emitir fallo</h2>
+        <textarea id="entrada-fallo" rows="5" placeholder="Redacte el fallo..."></textarea>
+        <div class="fila">
+          <button id="btn-firmar" type="button">Firmar fallo</button>
+        </div>
+        <pre id="resultado" class="resultado"></pre>
+      </section>
     </main>
   </body>
 </html>
