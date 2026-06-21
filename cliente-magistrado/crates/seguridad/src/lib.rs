@@ -9,3 +9,4 @@
 pub mod claves;
 pub mod entropia;
 pub mod purga;
+pub mod sesion;
