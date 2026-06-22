@@ -24,4 +24,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Núcleo de seguridad del cliente (SEC-08/09/11), desacoplado de la UI.
 seguridad = { path = "../crates/seguridad" }
+# Adaptador SQLCipher del Patrón Outbox (SEC-29): cola local cifrada en reposo.
+outbox-sqlcipher = { path = "../crates/outbox-sqlcipher" }
+# Custodia de la clave maestra del outbox en el almacén de credenciales del SO
+# (Windows Credential Manager): nunca se escribe en claro en archivos.
+keyring = { version = "3", features = ["windows-native"] }
+# Cliente HTTP síncrono y ligero para retransmitir los sobres al gateway.
+ureq = { version = "2", features = ["json"] }
+# Codificación base64 de los campos []byte del SobreFallo (formato del contrato Go).
+base64 = "0.22"
+# Nonce UUIDv7 del sobre (anti-replay, sección 5 del contexto).
+uuid = { version = "1", features = ["v7"] }
+# Marca de tiempo RFC3339 del sobre, refrescada en cada retransmisión.
+time = { version = "0.3", features = ["formatting"] }
 
