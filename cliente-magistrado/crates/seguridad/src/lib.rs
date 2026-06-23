@@ -10,4 +10,5 @@ pub mod claves;
 pub mod entropia;
 pub mod outbox;
 pub mod purga;
+pub mod saneamiento;
 pub mod sesion;
