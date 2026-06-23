@@ -6,7 +6,9 @@ type RespuestaEmision = {
   encolado: boolean;
   transmitido: boolean;
   detalle: string;
+  metadatos_removidos: string[];
 };
+type VistaSaneamiento = { texto: string; removidos: string[] };
 type VistaResumen = {
   confirmados: number;
   rechazados: number;
@@ -96,12 +98,31 @@ async function emitirFallo() {
   try {
     const r = await invoke<RespuestaEmision>("emitir_fallo", { documento });
     const estado = r.transmitido ? "Transmitido al backend." : "Encolado cifrado (pendiente).";
-    mostrarResultado(`Fallo emitido.\nNonce: ${r.nonce}\n${estado}\n${r.detalle}`);
+    const meta =
+      r.metadatos_removidos.length > 0
+        ? `\nMetadatos eliminados: ${r.metadatos_removidos.join(", ")}.`
+        : "\nSin metadatos que eliminar.";
+    mostrarResultado(`Fallo emitido.\nNonce: ${r.nonce}\n${estado}${meta}\n${r.detalle}`);
   } catch (e) {
     mostrarResultado(`Acción impedida: ${e}`, true);
     await refrescarEstado();
   }
   await refrescarPendientes();
+}
+
+// SEC-27: muestra qué metadatos se eliminarán y el texto publicable resultante.
+async function revisarMetadatos() {
+  const documento = ($("entrada-fallo") as HTMLTextAreaElement)?.value ?? "";
+  try {
+    const r = await invoke<VistaSaneamiento>("previsualizar_saneamiento", { documento });
+    const resumen =
+      r.removidos.length > 0
+        ? `Se eliminarán metadatos de: ${r.removidos.join(", ")}.`
+        : "No se detectaron metadatos que eliminar.";
+    mostrarResultado(`${resumen}\n\nTexto a publicar:\n${r.texto}`);
+  } catch (e) {
+    mostrarResultado(`No se pudo revisar: ${e}`, true);
+  }
 }
 
 // SEC-29: reintenta la cola tras restaurarse la red.
@@ -126,6 +147,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-cerrar")?.addEventListener("click", cerrarSesion);
   $("btn-firmar")?.addEventListener("click", firmarFallo);
   $("btn-emitir")?.addEventListener("click", emitirFallo);
+  $("btn-revisar")?.addEventListener("click", revisarMetadatos);
   $("btn-sincronizar")?.addEventListener("click", sincronizarOutbox);
   refrescarEstado();
 });

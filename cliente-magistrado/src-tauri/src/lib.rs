@@ -7,6 +7,7 @@ use seguridad::entropia;
 use seguridad::outbox::{
     obtener_o_crear, sincronizar, AlmacenOutbox, EntradaOutbox, ResumenSync,
 };
+use seguridad::saneamiento::{auditar, sanear, ClaseMetadato, ContextoEmision};
 use seguridad::sesion::{autorizar_accion, Sesion};
 use tauri::Manager;
 use time::format_description::well_known::Rfc3339;
@@ -77,6 +78,19 @@ struct RespuestaEmision {
     encolado: bool,
     transmitido: bool,
     detalle: String,
+    /// SEC-27: clases de metadatos eliminadas del documento antes de almacenarlo.
+    metadatos_removidos: Vec<String>,
+}
+
+/// Vista previa del saneamiento (SEC-27): el texto publicable y qué se eliminó.
+#[derive(serde::Serialize)]
+struct VistaSaneamiento {
+    texto: String,
+    removidos: Vec<String>,
+}
+
+fn nombres_clases(clases: &[ClaseMetadato]) -> Vec<String> {
+    clases.iter().map(|c| c.como_texto().to_string()).collect()
 }
 
 #[derive(serde::Serialize)]
@@ -192,29 +206,45 @@ fn emitir_fallo(
     estado: tauri::State<EstadoCliente>,
     outbox: tauri::State<EstadoOutbox>,
 ) -> Result<RespuestaEmision, String> {
-    // 1. Firma bajo el gating de sesión (SEC-03). Se extraen los bytes con la
-    //    sesión bloqueada y se libera antes de tocar red/disco.
-    let (firma_bytes, pubkey_bytes, sujeto) = {
+    // 1. Saneamiento (SEC-27) + firma (SEC-03/10) bajo el gating de sesión. El
+    //    documento se depura de metadatos ANTES de firmarse, de modo que la firma
+    //    y todo lo que se almacena cubren únicamente el texto publicable. Se falla
+    //    cerrado: si tras sanear aún se detecta algún metadato, no se publica.
+    let (firma_bytes, pubkey_bytes, sujeto, documento_publicable, metadatos_removidos) = {
         let guard = estado.0.lock().unwrap();
         let activa = guard.as_ref();
         autorizar_accion(activa.map(|a| &a.sesion), ahora_ms()).map_err(|e| e.to_string())?;
         let activa = activa.expect("autorizar_accion garantiza la sesión");
+        let sujeto = activa.sesion.sujeto().to_string();
+
+        let saneo = sanear(&documento, &ContextoEmision::del_autor(sujeto.clone()));
+        let residual = auditar(&saneo.texto);
+        if !residual.is_empty() {
+            return Err(format!(
+                "no se pudo publicar: persisten metadatos ({}) tras el saneamiento",
+                nombres_clases(&residual).join(", ")
+            ));
+        }
+
         let mut fuente = entropia::fuente_verificada().map_err(|e| e.to_string())?;
-        let firma = activa.claves.clave_firma().sign(&mut fuente, documento.as_bytes());
+        let firma = activa.claves.clave_firma().sign(&mut fuente, saneo.texto.as_bytes());
         (
             firma.serialize().map_err(|e| e.to_string())?,
             activa.claves.clave_publica_registrable().map_err(|e| e.to_string())?,
-            activa.sesion.sujeto().to_string(),
+            sujeto,
+            saneo.texto,
+            nombres_clases(&saneo.removidos),
         )
     };
 
     // 2. Armado del SobreFallo en el formato del contrato Go (campos []byte en
-    //    base64). La firma cubre el documento; nonce y emitido_en quedan fuera.
+    //    base64). La firma cubre el documento saneado; nonce y emitido_en quedan
+    //    fuera de la firma.
     let nonce = uuid::Uuid::now_v7().to_string();
     let sobre = serde_json::json!({
         "nonce": nonce,
         "emitido_en": ahora_rfc3339()?,
-        "documento_cifrado": b64(documento.as_bytes()),
+        "documento_cifrado": b64(documento_publicable.as_bytes()),
         "firma_grupo": b64(&firma_bytes),
         "clave_publica_tribunal": b64(&pubkey_bytes),
     });
@@ -248,7 +278,30 @@ fn emitir_fallo(
         encolado: true,
         transmitido,
         detalle,
+        metadatos_removidos,
     })
+}
+
+/// SEC-27: vista previa del saneamiento sin emitir. Permite al magistrado revisar
+/// qué metadatos se eliminarán antes de publicar el fallo. No requiere sesión
+/// activa; si la hay, también depura la identidad del autor.
+#[tauri::command]
+fn previsualizar_saneamiento(
+    documento: String,
+    estado: tauri::State<EstadoCliente>,
+) -> VistaSaneamiento {
+    let contexto = {
+        let guard = estado.0.lock().unwrap();
+        match guard.as_ref() {
+            Some(a) => ContextoEmision::del_autor(a.sesion.sujeto().to_string()),
+            None => ContextoEmision::default(),
+        }
+    };
+    let saneo = sanear(&documento, &contexto);
+    VistaSaneamiento {
+        texto: saneo.texto,
+        removidos: nombres_clases(&saneo.removidos),
+    }
 }
 
 /// SEC-29: reintenta transmitir los sobres pendientes (restauración de red).
@@ -326,6 +379,7 @@ pub fn run() {
             estado_sesion,
             firmar_fallo,
             emitir_fallo,
+            previsualizar_saneamiento,
             sincronizar_outbox,
             pendientes_outbox
         ])
