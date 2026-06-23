@@ -37,9 +37,29 @@
         <h2>Emitir fallo</h2>
         <textarea id="entrada-fallo" rows="5" placeholder="Redacte el fallo..."></textarea>
         <div class="fila">
-          <button id="btn-firmar" type="button">Firmar fallo</button>
+          <button id="btn-emitir" type="button">Emitir fallo</button>
+          <button id="btn-revisar" type="button" class="secundario">Revisar metadatos</button>
+          <button id="btn-firmar" type="button" class="secundario">Solo firmar</button>
         </div>
+        <p class="ayuda">
+          Antes de almacenarse, el documento se depura de metadatos de autor, dispositivo,
+          IP, sesión y ubicación (SEC-27). «Revisar metadatos» muestra qué se eliminará.
+        </p>
         <pre id="resultado" class="resultado"></pre>
+      </section>
+
+      <!-- Cola local cifrada (SEC-29) -->
+      <section class="tarjeta" id="panel-outbox">
+        <h2>Cola local cifrada</h2>
+        <p class="ayuda">
+          Los fallos se guardan cifrados en este equipo (SQLCipher) y se transmiten
+          cuando hay red. Si la conexión falla, quedan en cola y se reenvían sin volver a firmarse.
+        </p>
+        <p>Pendientes de entrega: <strong id="txt-pendientes">—</strong></p>
+        <div class="fila">
+          <button id="btn-sincronizar" type="button" class="secundario">Sincronizar ahora</button>
+        </div>
+        <pre id="resultado-outbox" class="resultado"></pre>
       </section>
     </main>
   </body>

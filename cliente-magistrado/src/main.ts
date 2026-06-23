@@ -4,17 +4,12 @@ type VistaSesion = { activa: boolean; sujeto: string };
 type RespuestaEmision = {
   nonce: string;
   encolado: boolean;
-  transmitido: boolean;
+  programado: boolean;
   detalle: string;
   metadatos_removidos: string[];
 };
 type VistaSaneamiento = { texto: string; removidos: string[] };
-type VistaResumen = {
-  confirmados: number;
-  rechazados: number;
-  pendientes_restantes: number;
-  corte_por_red: boolean;
-};
+type VistaProgramacion = { programado: boolean; detalle: string };
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -61,6 +56,14 @@ async function refrescarPendientes() {
   }
 }
 
+// SEC-14: como la transmisión es diferida (jitter), se reconsulta el contador de
+// pendientes varias veces para reflejar cuándo se vacía la cola sin recargar.
+function sondearPendientes() {
+  for (const ms of [2000, 5000, 11000, 20000]) {
+    setTimeout(refrescarPendientes, ms);
+  }
+}
+
 async function iniciarSesion() {
   const sujeto = ($("entrada-sujeto") as HTMLInputElement)?.value ?? "";
   try {
@@ -97,12 +100,14 @@ async function emitirFallo() {
   const documento = ($("entrada-fallo") as HTMLTextAreaElement)?.value ?? "";
   try {
     const r = await invoke<RespuestaEmision>("emitir_fallo", { documento });
-    const estado = r.transmitido ? "Transmitido al backend." : "Encolado cifrado (pendiente).";
     const meta =
       r.metadatos_removidos.length > 0
         ? `\nMetadatos eliminados: ${r.metadatos_removidos.join(", ")}.`
         : "\nSin metadatos que eliminar.";
-    mostrarResultado(`Fallo emitido.\nNonce: ${r.nonce}\n${estado}${meta}\n${r.detalle}`);
+    mostrarResultado(
+      `Fallo emitido.\nNonce: ${r.nonce}\nEncolado cifrado; transmisión diferida (jitter).${meta}\n${r.detalle}`
+    );
+    sondearPendientes();
   } catch (e) {
     mostrarResultado(`Acción impedida: ${e}`, true);
     await refrescarEstado();
@@ -125,17 +130,12 @@ async function revisarMetadatos() {
   }
 }
 
-// SEC-29: reintenta la cola tras restaurarse la red.
+// SEC-29/14: reintenta la cola tras restaurarse la red (transmisión diferida).
 async function sincronizarOutbox() {
   try {
-    const r = await invoke<VistaResumen>("sincronizar_outbox");
-    const lineas = [
-      `Confirmados (purgados): ${r.confirmados}`,
-      `Rechazados: ${r.rechazados}`,
-      `Pendientes restantes: ${r.pendientes_restantes}`,
-    ];
-    if (r.corte_por_red) lineas.push("La red dejó de responder; se reintentará más tarde.");
-    mostrarOutbox(lineas.join("\n"));
+    const r = await invoke<VistaProgramacion>("sincronizar_outbox");
+    mostrarOutbox(r.detalle);
+    sondearPendientes();
   } catch (e) {
     mostrarOutbox(`No se pudo sincronizar: ${e}`, true);
   }
