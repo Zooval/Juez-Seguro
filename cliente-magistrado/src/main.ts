@@ -1,11 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type VistaSesion = { activa: boolean; sujeto: string };
+type RespuestaEmision = {
+  nonce: string;
+  encolado: boolean;
+  transmitido: boolean;
+  detalle: string;
+};
+type VistaResumen = {
+  confirmados: number;
+  rechazados: number;
+  pendientes_restantes: number;
+  corte_por_red: boolean;
+};
 
 const $ = (id: string) => document.getElementById(id);
 
 function mostrarResultado(texto: string, error = false) {
   const el = $("resultado");
+  if (el) {
+    el.textContent = texto;
+    el.classList.toggle("error", error);
+  }
+}
+
+function mostrarOutbox(texto: string, error = false) {
+  const el = $("resultado-outbox");
   if (el) {
     el.textContent = texto;
     el.classList.toggle("error", error);
@@ -19,9 +39,23 @@ async function refrescarEstado() {
   $("panel-login")?.classList.toggle("oculto", estado.activa);
   $("panel-sesion")?.classList.toggle("oculto", !estado.activa);
   ($("btn-firmar") as HTMLButtonElement | null)?.toggleAttribute("disabled", !estado.activa);
+  ($("btn-emitir") as HTMLButtonElement | null)?.toggleAttribute("disabled", !estado.activa);
   if (estado.activa) {
     const s = $("txt-sujeto");
     if (s) s.textContent = estado.sujeto;
+  }
+  await refrescarPendientes();
+}
+
+// SEC-29: refleja cuántos sobres siguen en la cola local cifrada.
+async function refrescarPendientes() {
+  try {
+    const n = await invoke<number>("pendientes_outbox");
+    const el = $("txt-pendientes");
+    if (el) el.textContent = String(n);
+  } catch (e) {
+    const el = $("txt-pendientes");
+    if (el) el.textContent = "no disponible";
   }
 }
 
@@ -56,9 +90,42 @@ async function firmarFallo() {
   }
 }
 
+// SEC-29: emite el fallo. Siempre queda encolado cifrado; si hay red, se transmite.
+async function emitirFallo() {
+  const documento = ($("entrada-fallo") as HTMLTextAreaElement)?.value ?? "";
+  try {
+    const r = await invoke<RespuestaEmision>("emitir_fallo", { documento });
+    const estado = r.transmitido ? "Transmitido al backend." : "Encolado cifrado (pendiente).";
+    mostrarResultado(`Fallo emitido.\nNonce: ${r.nonce}\n${estado}\n${r.detalle}`);
+  } catch (e) {
+    mostrarResultado(`Acción impedida: ${e}`, true);
+    await refrescarEstado();
+  }
+  await refrescarPendientes();
+}
+
+// SEC-29: reintenta la cola tras restaurarse la red.
+async function sincronizarOutbox() {
+  try {
+    const r = await invoke<VistaResumen>("sincronizar_outbox");
+    const lineas = [
+      `Confirmados (purgados): ${r.confirmados}`,
+      `Rechazados: ${r.rechazados}`,
+      `Pendientes restantes: ${r.pendientes_restantes}`,
+    ];
+    if (r.corte_por_red) lineas.push("La red dejó de responder; se reintentará más tarde.");
+    mostrarOutbox(lineas.join("\n"));
+  } catch (e) {
+    mostrarOutbox(`No se pudo sincronizar: ${e}`, true);
+  }
+  await refrescarPendientes();
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   $("btn-iniciar")?.addEventListener("click", iniciarSesion);
   $("btn-cerrar")?.addEventListener("click", cerrarSesion);
   $("btn-firmar")?.addEventListener("click", firmarFallo);
+  $("btn-emitir")?.addEventListener("click", emitirFallo);
+  $("btn-sincronizar")?.addEventListener("click", sincronizarOutbox);
   refrescarEstado();
 });

@@ -1,0 +1,18 @@
+[package]
+name = "outbox-sqlcipher"
+version = "0.1.0"
+edition = "2021"
+description = "Adaptador SQLCipher del Patrón Outbox del cliente magistrado (SEC-29): cifra en reposo la cola local de sobres firmados. Implementa el puerto seguridad::outbox::AlmacenOutbox."
+
+[dependencies]
+# Puertos y modelo puro del outbox (AlmacenOutbox, EntradaOutbox, ClaveOutbox).
+seguridad = { path = "../seguridad" }
+# SQLite con SQLCipher compilado desde fuente: cifrado transparente de toda la BD
+# (incluidos índices y timestamps), no solo de un campo. Evita criptografía casera.
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+# Purga de la cadena hexadecimal de la clave tras configurarla en SQLCipher (SEC-11).
+zeroize = "1"
+
+[dev-dependencies]
+# Directorios temporales aislados para las pruebas de integración del adaptador.
+tempfile = "3"
