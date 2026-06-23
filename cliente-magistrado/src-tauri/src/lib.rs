@@ -1,12 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use seguridad::claves::ParDeClaves;
 use seguridad::entropia;
-use seguridad::outbox::{
-    obtener_o_crear, sincronizar, AlmacenOutbox, EntradaOutbox, ResumenSync,
-};
+use seguridad::jitter::VentanaJitter;
+use seguridad::outbox::{obtener_o_crear, sincronizar, AlmacenOutbox, EntradaOutbox};
 use seguridad::saneamiento::{auditar, sanear, ClaseMetadato, ContextoEmision};
 use seguridad::sesion::{autorizar_accion, Sesion};
 use tauri::Manager;
@@ -35,6 +35,12 @@ const GATEWAY_POR_DEFECTO: &str = "http://127.0.0.1:8080";
 /// Tope de sobres drenados por ciclo de sincronización.
 const LOTE_SINCRONIZACION: usize = 50;
 
+/// Ventana de jitter por defecto (SEC-14), en milisegundos. Configurable por
+/// entorno (`JUEZ_JITTER_MIN_MS`/`JUEZ_JITTER_MAX_MS`). Debe quedar dentro de la
+/// ventana anti-replay del backend (10 min) para que el sobre diferido se acepte.
+const JITTER_MIN_POR_DEFECTO: u64 = 1_000;
+const JITTER_MAX_POR_DEFECTO: u64 = 10_000;
+
 /// Sesión abierta: la credencial temporal (SEC-03) y el par de claves de
 /// identidad generado al activarla (SEC-08). Al cerrarse, `ParDeClaves` se
 /// destruye y la clave privada se purga de memoria (SEC-11).
@@ -52,6 +58,11 @@ struct EstadoCliente(Mutex<Option<SesionActiva>>);
 struct EstadoOutbox {
     almacen: Mutex<Option<Arc<OutboxSqlCipher>>>,
     base_gateway: String,
+    /// Ventana de jitter aplicada a cada transmisión (SEC-14).
+    jitter: VentanaJitter,
+    /// `true` mientras un hilo de transmisión está programado o en curso, para
+    /// no drenar la cola en paralelo (evita reenviar dos veces el mismo sobre).
+    flush_ocupado: Arc<AtomicBool>,
 }
 
 impl EstadoOutbox {
@@ -64,22 +75,70 @@ impl EstadoOutbox {
     }
 }
 
+/// SEC-14/29: programa la transmisión diferida de la cola. Tras un retraso
+/// aleatorio (jitter) que oculta a un observador de red el momento de emisión, un
+/// hilo en segundo plano drena la cola contra el gateway. La app no se bloquea: el
+/// fallo ya está encolado cifrado. Devuelve `false` si ya había una transmisión
+/// programada (se evita drenar en paralelo y reenviar el mismo sobre).
+fn programar_flush(outbox: &EstadoOutbox, sujeto: String) -> Result<bool, String> {
+    if outbox.flush_ocupado.swap(true, Ordering::AcqRel) {
+        return Ok(false);
+    }
+    let almacen = match outbox.almacen() {
+        Ok(a) => a,
+        Err(e) => {
+            outbox.flush_ocupado.store(false, Ordering::Release);
+            return Err(e);
+        }
+    };
+    let base = outbox.base_gateway.clone();
+    let jitter = outbox.jitter;
+    let ocupado = outbox.flush_ocupado.clone();
+    std::thread::spawn(move || {
+        // Si la entropía no está sana no se transmite con un retraso predecible:
+        // se recurre al mínimo de la ventana como reserva conservadora.
+        let retraso = jitter
+            .retraso_del_sistema()
+            .unwrap_or_else(|_| Duration::from_millis(jitter.min_ms()));
+        std::thread::sleep(retraso);
+        let transmisor = TransmisorHttpGateway::nuevo(&base, &sujeto);
+        let _ = sincronizar(almacen.as_ref(), &transmisor, ahora_ms(), LOTE_SINCRONIZACION);
+        ocupado.store(false, Ordering::Release);
+    });
+    Ok(true)
+}
+
+fn env_u64(clave: &str, por_defecto: u64) -> u64 {
+    std::env::var(clave)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(por_defecto)
+}
+
 #[derive(serde::Serialize)]
 struct VistaSesion {
     activa: bool,
     sujeto: String,
 }
 
-/// Resultado de emitir un fallo: queda siempre encolado de forma cifrada y, si la
-/// red responde, se transmite en el acto.
+/// Resultado de emitir un fallo: queda siempre encolado de forma cifrada y la
+/// transmisión se programa con jitter (SEC-14), nunca de forma inmediata.
 #[derive(serde::Serialize)]
 struct RespuestaEmision {
     nonce: String,
     encolado: bool,
-    transmitido: bool,
+    /// SEC-14: `true` si esta llamada programó la transmisión diferida.
+    programado: bool,
     detalle: String,
     /// SEC-27: clases de metadatos eliminadas del documento antes de almacenarlo.
     metadatos_removidos: Vec<String>,
+}
+
+/// Resultado de programar una transmisión diferida de la cola (SEC-14/29).
+#[derive(serde::Serialize)]
+struct VistaProgramacion {
+    programado: bool,
+    detalle: String,
 }
 
 /// Vista previa del saneamiento (SEC-27): el texto publicable y qué se eliminó.
@@ -91,25 +150,6 @@ struct VistaSaneamiento {
 
 fn nombres_clases(clases: &[ClaseMetadato]) -> Vec<String> {
     clases.iter().map(|c| c.como_texto().to_string()).collect()
-}
-
-#[derive(serde::Serialize)]
-struct VistaResumen {
-    confirmados: usize,
-    rechazados: usize,
-    pendientes_restantes: usize,
-    corte_por_red: bool,
-}
-
-impl From<ResumenSync> for VistaResumen {
-    fn from(r: ResumenSync) -> Self {
-        Self {
-            confirmados: r.confirmados,
-            rechazados: r.rechazados,
-            pendientes_restantes: r.pendientes_restantes,
-            corte_por_red: r.corte_por_red,
-        }
-    }
 }
 
 fn ahora_ms() -> u64 {
@@ -257,26 +297,21 @@ fn emitir_fallo(
         .encolar(&EntradaOutbox::nueva(&nonce, sobre_bytes, ahora_ms()))
         .map_err(|e| e.to_string())?;
 
-    // 4. Intento inmediato de transmisión (mejor esfuerzo). Drena la cola: si hay
-    //    sobres previos pendientes por un corte anterior, también se reenvían.
-    let transmisor = TransmisorHttpGateway::nuevo(&outbox.base_gateway, &sujeto);
-    let (transmitido, detalle) =
-        match sincronizar(almacen.as_ref(), &transmisor, ahora_ms(), LOTE_SINCRONIZACION) {
-            Ok(r) if r.corte_por_red => (
-                false,
-                "encolado cifrado; la red no respondió, se reintentará automáticamente".into(),
-            ),
-            Ok(r) if r.confirmados > 0 => {
-                (true, "fallo transmitido y confirmado por el backend".into())
-            }
-            Ok(_) => (false, "encolado cifrado a la espera de transmisión".into()),
-            Err(e) => (false, format!("encolado cifrado; la cola reportó: {e}")),
-        };
+    // 4. SEC-14: la transmisión NO es inmediata. Se programa con un retraso
+    //    aleatorio (jitter) en un hilo en segundo plano, de modo que un observador
+    //    de red no pueda correlacionar el instante de emisión con el del envío. El
+    //    fallo ya quedó encolado cifrado, así que la app responde de inmediato.
+    let programado = programar_flush(&outbox, sujeto)?;
+    let detalle = if programado {
+        "encolado cifrado; transmisión programada con retraso aleatorio (jitter)".to_string()
+    } else {
+        "encolado cifrado; una transmisión ya en curso lo incluirá".to_string()
+    };
 
     Ok(RespuestaEmision {
         nonce,
         encolado: true,
-        transmitido,
+        programado,
         detalle,
         metadatos_removidos,
     })
@@ -304,13 +339,14 @@ fn previsualizar_saneamiento(
     }
 }
 
-/// SEC-29: reintenta transmitir los sobres pendientes (restauración de red).
-/// Requiere sesión activa para obtener credenciales frescas del gateway.
+/// SEC-29/14: reintenta transmitir los sobres pendientes (restauración de red),
+/// también con jitter y en segundo plano. Requiere sesión activa para obtener
+/// credenciales frescas del gateway.
 #[tauri::command]
 fn sincronizar_outbox(
     estado: tauri::State<EstadoCliente>,
     outbox: tauri::State<EstadoOutbox>,
-) -> Result<VistaResumen, String> {
+) -> Result<VistaProgramacion, String> {
     let sujeto = {
         let guard = estado.0.lock().unwrap();
         match guard.as_ref() {
@@ -318,11 +354,15 @@ fn sincronizar_outbox(
             _ => return Err("inicie sesión para sincronizar la cola".into()),
         }
     };
-    let almacen = outbox.almacen()?;
-    let transmisor = TransmisorHttpGateway::nuevo(&outbox.base_gateway, &sujeto);
-    sincronizar(almacen.as_ref(), &transmisor, ahora_ms(), LOTE_SINCRONIZACION)
-        .map(VistaResumen::from)
-        .map_err(|e| e.to_string())
+    let programado = programar_flush(&outbox, sujeto)?;
+    Ok(VistaProgramacion {
+        programado,
+        detalle: if programado {
+            "transmisión programada con retraso aleatorio (jitter)".into()
+        } else {
+            "ya hay una transmisión en curso".into()
+        },
+    })
 }
 
 /// SEC-29: número de sobres aún pendientes de entrega en la cola local.
@@ -361,11 +401,23 @@ pub fn run() {
     let base_gateway =
         std::env::var("JUEZ_GATEWAY_URL").unwrap_or_else(|_| GATEWAY_POR_DEFECTO.to_string());
 
+    // SEC-14: ventana de jitter; si la configuración es inválida, se cae al rango
+    // por defecto en lugar de transmitir sin retraso.
+    let jitter = VentanaJitter::nueva(
+        env_u64("JUEZ_JITTER_MIN_MS", JITTER_MIN_POR_DEFECTO),
+        env_u64("JUEZ_JITTER_MAX_MS", JITTER_MAX_POR_DEFECTO),
+    )
+    .unwrap_or_else(|_| {
+        VentanaJitter::nueva(JITTER_MIN_POR_DEFECTO, JITTER_MAX_POR_DEFECTO).unwrap()
+    });
+
     tauri::Builder::default()
         .manage(EstadoCliente::default())
         .manage(EstadoOutbox {
             almacen: Mutex::new(None),
             base_gateway,
+            jitter,
+            flush_ocupado: Arc::new(AtomicBool::new(false)),
         })
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

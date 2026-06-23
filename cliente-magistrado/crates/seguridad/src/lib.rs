@@ -8,6 +8,7 @@
 
 pub mod claves;
 pub mod entropia;
+pub mod jitter;
 pub mod outbox;
 pub mod purga;
 pub mod saneamiento;
