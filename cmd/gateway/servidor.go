@@ -11,6 +11,7 @@ import (
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
+	"juezseguro/core/internal/transito"
 )
 
 // Publicador encola un mensaje para procesamiento asíncrono. Lo implementa el
@@ -45,14 +46,27 @@ func (s *Servidor) ConPublicador(p Publicador, asunto string) *Servidor {
 	return s
 }
 
-// Rutas registra los endpoints del gateway.
+// Rutas registra los endpoints del gateway. Toda petición pasa primero por la
+// depuración de metadatos de red (SEC-26).
 func (s *Servidor) Rutas() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /salud", s.salud)
 	mux.HandleFunc("POST /identificacion", s.identificar)
 	mux.HandleFunc("POST /accion", s.accion)
 	mux.HandleFunc("POST /fallos", s.emitirFallo)
-	return mux
+	return conDepuracion(mux)
+}
+
+// conDepuracion aplica SEC-26: elimina de cada petición entrante los metadatos de
+// red (IP de origen y huellas del navegador) y anonimiza la dirección de origen
+// ANTES de que cualquier handler la procese, de modo que esos metadatos no puedan
+// reenviarse a los microservicios ni quedar en registros.
+func conDepuracion(siguiente http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		transito.Depurar(r.Header)
+		r.RemoteAddr = transito.DireccionAnonimizada
+		siguiente.ServeHTTP(w, r)
+	})
 }
 
 type peticionEmitirFallo struct {
