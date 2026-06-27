@@ -32,7 +32,10 @@ impl fmt::Display for ErrorJitter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ErrorJitter::RangoInvalido => {
-                write!(f, "la ventana de jitter es inválida: el mínimo supera al máximo")
+                write!(
+                    f,
+                    "la ventana de jitter es inválida: el mínimo supera al máximo"
+                )
             }
         }
     }
@@ -113,14 +116,20 @@ mod tests {
     fn ventana_de_ancho_cero_siempre_da_el_minimo() {
         let v = VentanaJitter::nueva(2_000, 2_000).unwrap();
         let mut fuente = FuenteFija([0xFF; 8]);
-        assert_eq!(v.retraso(&mut fuente).unwrap(), Duration::from_millis(2_000));
+        assert_eq!(
+            v.retraso(&mut fuente).unwrap(),
+            Duration::from_millis(2_000)
+        );
     }
 
     #[test]
     fn bytes_en_cero_dan_el_limite_inferior() {
         let v = VentanaJitter::nueva(1_000, 10_000).unwrap();
         let mut fuente = FuenteFija([0x00; 8]);
-        assert_eq!(v.retraso(&mut fuente).unwrap(), Duration::from_millis(1_000));
+        assert_eq!(
+            v.retraso(&mut fuente).unwrap(),
+            Duration::from_millis(1_000)
+        );
     }
 
     #[test]

@@ -77,7 +77,10 @@ mod tests {
 
     #[test]
     fn hex_invalido_es_error() {
-        assert_eq!(clave_desde_hex("xyz").unwrap_err(), ErrorBoveda::LongitudInvalida);
+        assert_eq!(
+            clave_desde_hex("xyz").unwrap_err(),
+            ErrorBoveda::LongitudInvalida
+        );
         assert_eq!(
             clave_desde_hex(&"z".repeat(64)).unwrap_err(),
             ErrorBoveda::LongitudInvalida

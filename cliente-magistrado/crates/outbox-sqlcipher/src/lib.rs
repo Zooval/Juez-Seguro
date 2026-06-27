@@ -16,9 +16,7 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use zeroize::Zeroize;
 
-use seguridad::outbox::{
-    AlmacenOutbox, ClaveOutbox, EntradaOutbox, ErrorOutbox, EstadoEntrada,
-};
+use seguridad::outbox::{AlmacenOutbox, ClaveOutbox, EntradaOutbox, ErrorOutbox, EstadoEntrada};
 
 /// Cola local cifrada respaldada por SQLite + SQLCipher.
 ///
@@ -58,13 +56,14 @@ impl OutboxSqlCipher {
     /// pasa en forma de clave en bruto (`x'...'`), evitando la derivación por
     /// contraseña; la cadena hexadecimal se purga de memoria tras usarse (SEC-11).
     fn configurar(conexion: &Connection, clave: &ClaveOutbox) -> Result<(), ErrorOutbox> {
-        clave.con_hex(|hex| {
-            let mut sql = format!("PRAGMA key = \"x'{hex}'\";");
-            let resultado = conexion.execute_batch(&sql);
-            sql.zeroize();
-            resultado
-        })
-        .map_err(err)?;
+        clave
+            .con_hex(|hex| {
+                let mut sql = format!("PRAGMA key = \"x'{hex}'\";");
+                let resultado = conexion.execute_batch(&sql);
+                sql.zeroize();
+                resultado
+            })
+            .map_err(err)?;
 
         // Endurecimiento: SQLCipher con HMAC de página por defecto. Una lectura de
         // la tabla maestra fuerza el descifrado y delata de inmediato una clave
@@ -286,9 +285,11 @@ mod tests {
         let clave = clave_fija(0x66);
         {
             let outbox = OutboxSqlCipher::abrir(&ruta, &clave).unwrap();
-            outbox.encolar(&entrada("n1", b"sobre-persistente")).unwrap();
+            outbox
+                .encolar(&entrada("n1", b"sobre-persistente"))
+                .unwrap();
         } // se cierra al salir de ámbito
-        // Reapertura: simula reiniciar el cliente durante un corte de red.
+          // Reapertura: simula reiniciar el cliente durante un corte de red.
         let reabierto = OutboxSqlCipher::abrir(&ruta, &clave).unwrap();
         let p = reabierto.pendientes(10).unwrap();
         assert_eq!(p.len(), 1);

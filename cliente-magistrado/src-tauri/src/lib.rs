@@ -102,7 +102,12 @@ fn programar_flush(outbox: &EstadoOutbox, sujeto: String) -> Result<bool, String
             .unwrap_or_else(|_| Duration::from_millis(jitter.min_ms()));
         std::thread::sleep(retraso);
         let transmisor = TransmisorHttpGateway::nuevo(&base, &sujeto);
-        let _ = sincronizar(almacen.as_ref(), &transmisor, ahora_ms(), LOTE_SINCRONIZACION);
+        let _ = sincronizar(
+            almacen.as_ref(),
+            &transmisor,
+            ahora_ms(),
+            LOTE_SINCRONIZACION,
+        );
         ocupado.store(false, Ordering::Release);
     });
     Ok(true)
@@ -176,7 +181,9 @@ fn b64(bytes: &[u8]) -> String {
 /// SEC-09: verifica que la fuente de entropía del sistema esté sana.
 #[tauri::command]
 fn verificar_entropia() -> Result<(), String> {
-    entropia::fuente_verificada().map(|_| ()).map_err(|e| e.to_string())
+    entropia::fuente_verificada()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// SEC-03/08: inicia sesión generando localmente el par de claves del magistrado
@@ -188,7 +195,9 @@ fn iniciar_sesion(sujeto: String, estado: tauri::State<EstadoCliente>) -> Result
         return Err("indique el identificador del magistrado".into());
     }
     let claves = ParDeClaves::generar().map_err(|e| e.to_string())?;
-    let publica = claves.clave_publica_registrable().map_err(|e| e.to_string())?;
+    let publica = claves
+        .clave_publica_registrable()
+        .map_err(|e| e.to_string())?;
     *estado.0.lock().unwrap() = Some(SesionActiva {
         sesion: Sesion::nueva(sujeto, ahora_ms(), DURACION_SESION_MS),
         claves,
@@ -230,7 +239,10 @@ fn firmar_fallo(documento: String, estado: tauri::State<EstadoCliente>) -> Resul
 
     let activa = activa.expect("autorizar_accion garantiza la sesión");
     let mut fuente = entropia::fuente_verificada().map_err(|e| e.to_string())?;
-    let firma = activa.claves.clave_firma().sign(&mut fuente, documento.as_bytes());
+    let firma = activa
+        .claves
+        .clave_firma()
+        .sign(&mut fuente, documento.as_bytes());
     let bytes = firma.serialize().map_err(|e| e.to_string())?;
     Ok(a_hex(&bytes))
 }
@@ -267,10 +279,16 @@ fn emitir_fallo(
         }
 
         let mut fuente = entropia::fuente_verificada().map_err(|e| e.to_string())?;
-        let firma = activa.claves.clave_firma().sign(&mut fuente, saneo.texto.as_bytes());
+        let firma = activa
+            .claves
+            .clave_firma()
+            .sign(&mut fuente, saneo.texto.as_bytes());
         (
             firma.serialize().map_err(|e| e.to_string())?,
-            activa.claves.clave_publica_registrable().map_err(|e| e.to_string())?,
+            activa
+                .claves
+                .clave_publica_registrable()
+                .map_err(|e| e.to_string())?,
             sujeto,
             saneo.texto,
             nombres_clases(&saneo.removidos),

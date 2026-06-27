@@ -46,8 +46,12 @@ Pruebas en la app:
 
 ### B.1 — Levantar todo el backend (contenerizado)
 ```powershell
-# clave pública del tribunal (dev) que verifican validador y persistencia
-$env:TRIBUNAL_CLAVE_PUBLICA="03ad73d6590684ca4def4a19cac59cdbf9ce67283af9171b81ba493651227cd0"
+# Genera una pareja de claves del tribunal (dev). `firmar` imprime en stderr las
+# dos líneas de exportación; cópialas y pégalas en esta misma terminal:
+#   $env:TRIBUNAL_CLAVE_PUBLICA="..."   (la verifican validador y persistencia)
+#   $env:TRIBUNAL_CLAVE_PRIVADA="..."   (con ella firma B.2)
+cd "RAIZ"
+go run ./cmd/firmar 1>$null     # muestra las exportaciones; cópialas y ejecútalas
 $env:GATEWAY_CLAVE_HMAC="clave-hmac-dev"
 
 cd "RAIZ\infra-ops"
@@ -61,7 +65,7 @@ Servicios que quedan arriba: `nats` (mTLS), `postgres-fallos`, `postgres-auditor
 ### B.2 — Probar el flujo con `cmd/firmar` (reproducible, sin cliente)
 ```powershell
 cd "RAIZ"
-$env:TRIBUNAL_CLAVE_PRIVADA="cc52d2e6efd044118824043c022f4e991969088aa86e064566c290efccd461f4"
+# Usa la TRIBUNAL_CLAVE_PRIVADA ya exportada en B.1 (no se hardcodea ninguna clave).
 
 # 1. sobre firmado fresco
 $sobre = (go run ./cmd/firmar -doc "RESOLUCION 042/2026: ha lugar." 2>$null) | ConvertFrom-Json

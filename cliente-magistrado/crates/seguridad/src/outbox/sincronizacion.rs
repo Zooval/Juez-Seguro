@@ -171,15 +171,16 @@ mod tests {
 
         assert_eq!(resumen.confirmados, 1);
         assert_eq!(resumen.pendientes_restantes, 0);
-        assert!(almacen.buscar("n1").is_none(), "el ACK debe purgar la entrada");
+        assert!(
+            almacen.buscar("n1").is_none(),
+            "el ACK debe purgar la entrada"
+        );
     }
 
     #[test]
     fn red_caida_conserva_la_entrada_y_corta_el_ciclo() {
-        let almacen = AlmacenMemoria::con(vec![
-            entrada("n1", b"sobre-1"),
-            entrada("n2", b"sobre-2"),
-        ]);
+        let almacen =
+            AlmacenMemoria::con(vec![entrada("n1", b"sobre-1"), entrada("n2", b"sobre-2")]);
         let tx = TransmisorGuion::nuevo(vec![ResultadoEnvio::FalloRed]);
 
         let resumen = sincronizar(&almacen, &tx, 2_000, 100).unwrap();
@@ -233,10 +234,8 @@ mod tests {
             entrada("n2", b"b"),
             entrada("n3", b"c"),
         ]);
-        let tx = TransmisorGuion::nuevo(vec![
-            ResultadoEnvio::Confirmado,
-            ResultadoEnvio::Confirmado,
-        ]);
+        let tx =
+            TransmisorGuion::nuevo(vec![ResultadoEnvio::Confirmado, ResultadoEnvio::Confirmado]);
 
         // Límite de 2: solo se drenan dos en este ciclo.
         let resumen = sincronizar(&almacen, &tx, 2_000, 2).unwrap();
