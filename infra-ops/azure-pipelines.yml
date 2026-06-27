@@ -15,8 +15,10 @@ pr:
       - main
       - Develop
 
+# Agente self-hosted (infra-ops/agente/) mientras llega el parallelism grant de
+# Microsoft. Con el grant activo, revertir a: vmImage: 'ubuntu-latest'.
 pool:
-  vmImage: 'ubuntu-latest'
+  name: 'SelfHosted'
 
 variables:
   GO_VERSION: '1.26.4'
