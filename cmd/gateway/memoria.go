@@ -3,8 +3,10 @@ package main
 import (
 	"log"
 	"sync"
+	"time"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/auditoria"
 )
 
 // Adaptadores en memoria de los puertos del gateway. En producción se sustituyen
@@ -83,4 +85,22 @@ func (sinkLog) RegistrarEvento(evento, sujeto string) {
 
 func (sinkLog) Alertar(evento, sujeto string) {
 	log.Printf("[ALERTA] %s sujeto=%s", evento, sujeto)
+}
+
+// sinkAuditoria implementa los mismos puertos que sinkLog pero, además de
+// registrar en el log, vuelca cada evento en el registro de auditoría consultable
+// (SEC-20), conectando los eventos de sesión (SEC-04) y de bloqueo (SEC-05) con
+// la consulta del auditor (SEC-20).
+type sinkAuditoria struct {
+	registro *auditoria.RegistroMemoria
+}
+
+func (s sinkAuditoria) RegistrarEvento(evento, sujeto string) {
+	log.Printf("[evento] %s sujeto=%s", evento, sujeto)
+	s.registro.Registrar(auditoria.Evento{Marca: time.Now(), Tipo: evento, Sujeto: sujeto})
+}
+
+func (s sinkAuditoria) Alertar(evento, sujeto string) {
+	log.Printf("[ALERTA] %s sujeto=%s", evento, sujeto)
+	s.registro.Registrar(auditoria.Evento{Marca: time.Now(), Tipo: evento, Sujeto: sujeto})
 }

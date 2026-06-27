@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
@@ -32,6 +34,7 @@ type Servidor struct {
 	almacenRoles  acceso.AlmacenRoles
 	publicador    Publicador // opcional; nil deshabilita POST /fallos
 	asuntoEntrada string
+	auditoria     auditoria.Registro // opcional; nil deshabilita POST /auditoria
 }
 
 // NuevoServidor arma el gateway con sus dependencias.
@@ -46,6 +49,12 @@ func (s *Servidor) ConPublicador(p Publicador, asunto string) *Servidor {
 	return s
 }
 
+// ConAuditoria habilita la consulta de logs (SEC-20) sobre el registro dado.
+func (s *Servidor) ConAuditoria(r auditoria.Registro) *Servidor {
+	s.auditoria = r
+	return s
+}
+
 // Rutas registra los endpoints del gateway. Toda petición pasa primero por la
 // depuración de metadatos de red (SEC-26).
 func (s *Servidor) Rutas() http.Handler {
@@ -54,6 +63,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /identificacion", s.identificar)
 	mux.HandleFunc("POST /accion", s.accion)
 	mux.HandleFunc("POST /fallos", s.emitirFallo)
+	mux.HandleFunc("POST /auditoria", s.consultarAuditoria)
 	return conDepuracion(mux)
 }
 
@@ -118,7 +128,94 @@ func (s *Servidor) emitirFallo(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusBadGateway, "no se pudo encolar el fallo")
 		return
 	}
+	// Traza de auditoría consultable (SEC-20): la emisión queda registrada con su
+	// estado para que el auditor pueda filtrarla luego.
+	if s.auditoria != nil {
+		s.auditoria.Registrar(auditoria.Evento{
+			Marca:            time.Now(),
+			Tipo:             "fallo_emitido",
+			Sujeto:           pet.Sesion.Sujeto,
+			EstadoValidacion: "encolado",
+		})
+	}
 	responderJSON(w, http.StatusAccepted, map[string]string{"estado": "encolado", "id": pet.Fallo.Nonce})
+}
+
+type peticionAuditoria struct {
+	Sesion tokenSesion     `json:"sesion"`
+	Filtro filtroAuditoria `json:"filtro"`
+}
+
+type filtroAuditoria struct {
+	Desde            string `json:"desde"`             // RFC3339 opcional
+	Hasta            string `json:"hasta"`             // RFC3339 opcional
+	Tipo             string `json:"tipo"`              // opcional
+	EstadoValidacion string `json:"estado_validacion"` // opcional
+}
+
+// consultarAuditoria implementa SEC-20: solo el rol auditor puede consultar los
+// logs; cualquier otro rol se deniega (403). El auditor filtra por fecha, tipo de
+// evento y estado de validación.
+func (s *Servidor) consultarAuditoria(w http.ResponseWriter, r *http.Request) {
+	if s.auditoria == nil {
+		responderError(w, http.StatusServiceUnavailable, "auditoría no disponible")
+		return
+	}
+
+	var pet peticionAuditoria
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+
+	firma, err := hex.DecodeString(pet.Sesion.Firma)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
+		return
+	}
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
+		return
+	}
+
+	rol, ok := s.almacenRoles.RolDe(pet.Sesion.Sujeto)
+	if !ok {
+		responderError(w, http.StatusForbidden, "sin rol asignado")
+		return
+	}
+	// SEC-20/SEC-01: solo el rol auditor consulta logs; el resto se deniega.
+	if err := acceso.Autorizar(rol, acceso.FuncConsultarLogs); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para consultar logs")
+		return
+	}
+
+	filtro, err := construirFiltro(pet.Filtro)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "filtro de auditoría inválido")
+		return
+	}
+	responderJSON(w, http.StatusOK, s.auditoria.Consultar(filtro))
+}
+
+// construirFiltro traduce el filtro de la petición al del dominio, parseando las
+// fechas RFC3339 (opcionales).
+func construirFiltro(f filtroAuditoria) (auditoria.Filtro, error) {
+	filtro := auditoria.Filtro{Tipo: f.Tipo, EstadoValidacion: f.EstadoValidacion}
+	if f.Desde != "" {
+		desde, err := time.Parse(time.RFC3339, f.Desde)
+		if err != nil {
+			return auditoria.Filtro{}, err
+		}
+		filtro.Desde = desde
+	}
+	if f.Hasta != "" {
+		hasta, err := time.Parse(time.RFC3339, f.Hasta)
+		if err != nil {
+			return auditoria.Filtro{}, err
+		}
+		filtro.Hasta = hasta
+	}
+	return filtro, nil
 }
 
 func (s *Servidor) salud(w http.ResponseWriter, _ *http.Request) {

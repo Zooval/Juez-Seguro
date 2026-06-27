@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/mensajeria"
@@ -28,14 +29,17 @@ func main() {
 	padron := &padronMemoria{}
 	nonces := &noncesMemoria{}
 	roles := &rolesMemoria{}
-	sink := sinkLog{}
+	// Registro de auditoría consultable (SEC-20): los eventos de sesión y los
+	// bloqueos se vuelcan aquí (además del log) para que el auditor los consulte.
+	registro := auditoria.NuevoRegistroMemoria()
+	sink := sinkAuditoria{registro: registro}
 	sembrarDesarrollo(padron, roles)
 
 	identificador := identidad.NuevoServicio(padron)
 	autenticador := sesion.NuevoAutenticador([]byte(clave), nonces, sink)
 	control := acceso.NuevoControlIntentos(time.Now, sink)
 
-	servidor := NuevoServidor(identificador, autenticador, control, roles)
+	servidor := NuevoServidor(identificador, autenticador, control, roles).ConAuditoria(registro)
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -70,8 +74,10 @@ func main() {
 func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria) {
 	p.registrar("juez.azul@tribunal")
 	p.registrar("admin@tribunal")
+	p.registrar("auditor@tribunal")
 	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
 	r.AsignarRol("admin@tribunal", acceso.RolAdministrador)
+	r.AsignarRol("auditor@tribunal", acceso.RolAuditor)
 }
 
 // conectarNats habilita la emisión de fallos por JetStream si NATS está

@@ -14,8 +14,8 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
 use seguridad::outbox::{ResultadoEnvio, Transmisor};
+use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
@@ -84,9 +84,7 @@ impl Transmisor for TransmisorHttpGateway {
     fn enviar(&self, sobre: &[u8]) -> ResultadoEnvio {
         let fallo = match self.preparar(sobre) {
             Ok(v) => v,
-            Err(()) => {
-                return ResultadoEnvio::Rechazado("sobre local ilegible o corrupto".into())
-            }
+            Err(()) => return ResultadoEnvio::Rechazado("sobre local ilegible o corrupto".into()),
         };
         let token = match self.identificar() {
             Ok(t) => t,

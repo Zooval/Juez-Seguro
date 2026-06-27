@@ -131,7 +131,9 @@ pub fn auditar(texto: &str) -> Vec<ClaseMetadato> {
 fn redactar_patrones(texto: &str, clases: &mut BTreeSet<ClaseMetadato>) -> String {
     // El orden importa: las MAC se redactan antes que IPv6, pues ambos usan ':'
     // y una MAC encaja en el patrón laxo de IPv6.
-    let mut t = redactar_con(texto, re_mac(), ClaseMetadato::Dispositivo, clases, |_| true);
+    let mut t = redactar_con(texto, re_mac(), ClaseMetadato::Dispositivo, clases, |_| {
+        true
+    });
     t = redactar_con(&t, re_ipv4(), ClaseMetadato::Ip, clases, octetos_validos);
     t = redactar_con(&t, re_ipv6(), ClaseMetadato::Ip, clases, |_| true);
     t = redactar_con(&t, re_gps(), ClaseMetadato::Ubicacion, clases, |_| true);
@@ -163,7 +165,11 @@ fn redactar_con(
     salida.into_owned()
 }
 
-fn redactar_contexto(texto: &mut String, ctx: &ContextoEmision, clases: &mut BTreeSet<ClaseMetadato>) {
+fn redactar_contexto(
+    texto: &mut String,
+    ctx: &ContextoEmision,
+    clases: &mut BTreeSet<ClaseMetadato>,
+) {
     for (valor, clase) in [
         (&ctx.autor, ClaseMetadato::Autor),
         (&ctx.dispositivo, ClaseMetadato::Dispositivo),
@@ -179,7 +185,10 @@ fn redactar_contexto(texto: &mut String, ctx: &ContextoEmision, clases: &mut BTr
 }
 
 fn hay_ip(texto: &str) -> bool {
-    re_ipv4().find_iter(texto).any(|m| octetos_validos(m.as_str())) || re_ipv6().is_match(texto)
+    re_ipv4()
+        .find_iter(texto)
+        .any(|m| octetos_validos(m.as_str()))
+        || re_ipv6().is_match(texto)
 }
 
 fn hay_mac(texto: &str) -> bool {
@@ -212,14 +221,44 @@ fn clase_de_linea_etiquetada(linea: &str) -> Option<ClaseMetadato> {
 fn clase_de_etiqueta(etiqueta: &str) -> Option<ClaseMetadato> {
     const AUTOR: &[&str] = &["autor", "juez", "magistrado", "firmante", "ponente"];
     const DISPOSITIVO: &[&str] = &[
-        "dispositivo", "equipo", "host", "hostname", "mac", "imei", "serie", "número de serie",
+        "dispositivo",
+        "equipo",
+        "host",
+        "hostname",
+        "mac",
+        "imei",
+        "serie",
+        "número de serie",
         "numero de serie",
     ];
-    const IP: &[&str] = &["ip", "dirección ip", "direccion ip", "ipv4", "ipv6", "dirección", "direccion"];
-    const SESION: &[&str] = &["sesión", "sesion", "session", "token", "token de sesión", "token de sesion"];
+    const IP: &[&str] = &[
+        "ip",
+        "dirección ip",
+        "direccion ip",
+        "ipv4",
+        "ipv6",
+        "dirección",
+        "direccion",
+    ];
+    const SESION: &[&str] = &[
+        "sesión",
+        "sesion",
+        "session",
+        "token",
+        "token de sesión",
+        "token de sesion",
+    ];
     const UBICACION: &[&str] = &[
-        "ubicación", "ubicacion", "localización", "localizacion", "gps", "coordenadas",
-        "latitud", "longitud", "lat", "long",
+        "ubicación",
+        "ubicacion",
+        "localización",
+        "localizacion",
+        "gps",
+        "coordenadas",
+        "latitud",
+        "longitud",
+        "lat",
+        "long",
     ];
 
     if AUTOR.contains(&etiqueta) {
@@ -267,7 +306,8 @@ fn re_ipv6() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     // Patrón laxo: dos o más grupos hex separados por ':', o forma comprimida '::'.
     R.get_or_init(|| {
-        Regex::new(r"(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{1,4}|::(?:[A-Fa-f0-9]{1,4}:?){1,7}").unwrap()
+        Regex::new(r"(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{1,4}|::(?:[A-Fa-f0-9]{1,4}:?){1,7}")
+            .unwrap()
     })
 }
 
@@ -279,9 +319,7 @@ fn re_mac() -> &'static Regex {
 fn re_gps() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     // Par de coordenadas decimales con al menos 3 decimales (evita "1.5, 2.5").
-    R.get_or_init(|| {
-        Regex::new(r"[-+]?\d{1,3}\.\d{3,}\s*,\s*[-+]?\d{1,3}\.\d{3,}").unwrap()
-    })
+    R.get_or_init(|| Regex::new(r"[-+]?\d{1,3}\.\d{3,}\s*,\s*[-+]?\d{1,3}\.\d{3,}").unwrap())
 }
 
 #[cfg(test)]
