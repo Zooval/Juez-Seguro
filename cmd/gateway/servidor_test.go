@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
 	"juezseguro/core/internal/transito"
@@ -19,9 +20,12 @@ func nuevoGatewayDePrueba() *Servidor {
 	padron.registrar("juez.azul@tribunal")
 	padron.registrar("admin@tribunal")
 
+	padron.registrar("auditor@tribunal")
+
 	roles := &rolesMemoria{}
 	roles.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
 	roles.AsignarRol("admin@tribunal", acceso.RolAdministrador)
+	roles.AsignarRol("auditor@tribunal", acceso.RolAuditor)
 
 	sink := sinkLog{}
 	identificador := identidad.NuevoServicio(padron)
@@ -85,6 +89,48 @@ func TestDepuracionEliminaMetadatosDeRed(t *testing.T) {
 	}
 	if remoto != transito.DireccionAnonimizada {
 		t.Errorf("la dirección de origen no se anonimizó: %q", remoto)
+	}
+}
+
+func TestAuditoriaSoloElAuditorConsultaYFiltra(t *testing.T) {
+	srv := nuevoGatewayDePrueba()
+	registro := auditoria.NuevoRegistroMemoria()
+	srv.ConAuditoria(registro)
+
+	ahora := time.Now()
+	registro.Registrar(auditoria.Evento{Marca: ahora, Tipo: "sesion_iniciada", Sujeto: "juez.azul@tribunal"})
+	registro.Registrar(auditoria.Evento{Marca: ahora, Tipo: "fallo_emitido", Sujeto: "juez.azul@tribunal", EstadoValidacion: "encolado"})
+
+	// SEC-20: el auditor consulta y obtiene todos los eventos.
+	rec := peticion(t, srv, "/auditoria", peticionAuditoria{Sesion: identificar(t, srv, "auditor@tribunal")})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("el auditor debería consultar logs: %d %s", rec.Code, rec.Body)
+	}
+	var eventos []auditoria.Evento
+	if err := json.Unmarshal(rec.Body.Bytes(), &eventos); err != nil {
+		t.Fatalf("respuesta de auditoría inválida: %v", err)
+	}
+	if len(eventos) != 2 {
+		t.Fatalf("se esperaban 2 eventos, fueron %d", len(eventos))
+	}
+
+	// SEC-20: filtro por tipo de evento.
+	rec = peticion(t, srv, "/auditoria", peticionAuditoria{
+		Sesion: identificar(t, srv, "auditor@tribunal"),
+		Filtro: filtroAuditoria{Tipo: "fallo_emitido"},
+	})
+	eventos = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &eventos); err != nil {
+		t.Fatalf("respuesta filtrada inválida: %v", err)
+	}
+	if rec.Code != http.StatusOK || len(eventos) != 1 || eventos[0].EstadoValidacion != "encolado" {
+		t.Fatalf("filtro por tipo incorrecto: %d %+v", rec.Code, eventos)
+	}
+
+	// SEC-20: un rol no auditor (juez) es denegado.
+	rec = peticion(t, srv, "/auditoria", peticionAuditoria{Sesion: identificar(t, srv, "juez.azul@tribunal")})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("un juez NO debería consultar logs: se esperaba 403, fue %d", rec.Code)
 	}
 }
 
