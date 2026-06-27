@@ -14,6 +14,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Rust toolchain: la etapa Rust del pipeline invoca `rustup`/`cargo` directamente
+# (a diferencia de Go/Node, que usan tareas que descargan su toolchain). Se instala
+# en una ruta del sistema y se añade al PATH para que esos pasos lo encuentren.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+# Reintentos: las descargas de rustup/toolchain pueden cortarse por red transitoria.
+RUN for intento in 1 2 3 4 5; do \
+        curl --proto '=https' --tlsv1.2 --retry 5 --retry-delay 3 -sSf https://sh.rustup.rs \
+          | sh -s -- -y --no-modify-path --profile minimal \
+            --default-toolchain stable --component rustfmt \
+        && break || { echo "rustup intento ${intento} falló; reintentando..."; sleep 5; }; \
+    done \
+    && rustup --version && cargo --version
+
 WORKDIR /azp
 COPY start.sh .
 RUN chmod +x start.sh
