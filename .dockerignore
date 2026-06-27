@@ -1,0 +1,13 @@
+# El build del backend solo necesita el módulo Go (go.mod, go.sum, cmd/, internal/).
+# Se excluye todo lo pesado/irrelevante para acelerar el contexto de build.
+cliente-magistrado/
+docs/
+infra-ops/
+.git/
+.gitattributes
+.gitignore
+*.zip
+*.md
+**/target/
+**/node_modules/
+**/dist/

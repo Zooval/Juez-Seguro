@@ -111,6 +111,88 @@ services:
       timeout: 3s
       retries: 5
 
+  # --- Microservicios del backend (contenerizados) ---------------------------
+  # Comparten la imagen del Dockerfile raíz, parametrizada por SERVICIO. Se
+  # conectan a NATS y Postgres por nombre de servicio (los certs mTLS incluyen
+  # esos SAN). Config por variables de entorno; certificados montados de solo
+  # lectura. Nunca corren como root.
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SERVICIO: gateway
+    image: juez-seguro/gateway:dev
+    container_name: juez-gateway
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_CA: /etc/juez/certs/ca.crt
+      NATS_CERT: /etc/juez/certs/client/client.crt
+      NATS_KEY: /etc/juez/certs/client/client.key
+      GATEWAY_CLAVE_HMAC: ${GATEWAY_CLAVE_HMAC:-clave-hmac-dev}
+      GATEWAY_PUERTO: "8080"
+    volumes:
+      - ./certs:/etc/juez/certs:ro
+    ports:
+      - "8080:8080"
+    networks:
+      - nucleo
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: on-failure
+
+  validador:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SERVICIO: ms-validador
+    image: juez-seguro/validador:dev
+    container_name: juez-validador
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_CA: /etc/juez/certs/ca.crt
+      NATS_CERT: /etc/juez/certs/client/client.crt
+      NATS_KEY: /etc/juez/certs/client/client.key
+      TRIBUNAL_CLAVE_PUBLICA: ${TRIBUNAL_CLAVE_PUBLICA}
+    volumes:
+      - ./certs:/etc/juez/certs:ro
+    networks:
+      - nucleo
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: on-failure
+
+  persistencia:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SERVICIO: ms-persistencia
+    image: juez-seguro/persistencia:dev
+    container_name: juez-persistencia
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_CA: /etc/juez/certs/ca.crt
+      NATS_CERT: /etc/juez/certs/client/client.crt
+      NATS_KEY: /etc/juez/certs/client/client.key
+      TRIBUNAL_CLAVE_PUBLICA: ${TRIBUNAL_CLAVE_PUBLICA}
+      MS_PERSISTENCIA_DSN: "postgres://fallos_app:${PG_FALLOS_APP_PASSWORD}@postgres-fallos:5432/fallos?sslmode=verify-full&sslrootcert=/etc/juez/certs/ca.crt&sslcert=/etc/juez/certs/client/client.crt&sslkey=/etc/juez/certs/client/client.key"
+    volumes:
+      - ./certs:/etc/juez/certs:ro
+    networks:
+      - nucleo
+      - almacenamiento
+    depends_on:
+      nats:
+        condition: service_healthy
+      postgres-fallos:
+        condition: service_healthy
+    restart: on-failure
+
 volumes:
   nats-data:
   pg-fallos-data:
