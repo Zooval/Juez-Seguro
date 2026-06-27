@@ -11,6 +11,7 @@ import (
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
+	"juezseguro/core/internal/transito"
 )
 
 func nuevoGatewayDePrueba() *Servidor {
@@ -52,6 +53,39 @@ func identificar(t *testing.T, srv *Servidor, id string) tokenSesion {
 		t.Fatalf("token inválido: %v", err)
 	}
 	return tok
+}
+
+func TestDepuracionEliminaMetadatosDeRed(t *testing.T) {
+	var vistas http.Header
+	var remoto string
+	interno := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vistas = r.Header.Clone()
+		remoto = r.RemoteAddr
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/salud", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	req.Header.Set("User-Agent", "EvilBrowser/9")
+	req.Header.Set("Sec-CH-UA-Platform", "Windows")
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.9:55555"
+
+	conDepuracion(interno).ServeHTTP(httptest.NewRecorder(), req)
+
+	// SEC-26: el handler interno (y por tanto el paquete hacia los microservicios)
+	// no debe ver IP de origen ni huellas del navegador.
+	for _, sensible := range []string{"X-Forwarded-For", "User-Agent", "Sec-CH-UA-Platform"} {
+		if vistas.Get(sensible) != "" {
+			t.Errorf("el handler no debió ver el metadato sensible %q", sensible)
+		}
+	}
+	if vistas.Get("Content-Type") == "" {
+		t.Error("no debe eliminar encabezados funcionales (Content-Type)")
+	}
+	if remoto != transito.DireccionAnonimizada {
+		t.Errorf("la dirección de origen no se anonimizó: %q", remoto)
+	}
 }
 
 func TestIdentificacionExitosaEmiteToken(t *testing.T) {
