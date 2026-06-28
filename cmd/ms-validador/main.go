@@ -17,6 +17,7 @@ import (
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/crypto"
 	"juezseguro/core/internal/mensajeria"
+	"juezseguro/core/internal/suspension"
 )
 
 func main() {
@@ -28,8 +29,11 @@ func main() {
 		log.Fatalf("ms-validador: TRIBUNAL_CLAVE_PUBLICA no es hex válido: %v", err)
 	}
 
-	servidor := NuevoServidor(crypto.VerificadorEd25519{}, claveTribunal)
-	if cierre := conectarNats(claveTribunal); cierre != nil {
+	// SEC-07: registro de habilitaciones revocadas (en memoria; en producción, el
+	// Padrón). Vacío por defecto: ninguna clave suspendida.
+	suspendidos := suspension.NuevoEnMemoria()
+	servidor := NuevoServidor(crypto.VerificadorEd25519{}, claveTribunal).ConSuspensiones(suspendidos)
+	if cierre := conectarNats(claveTribunal, suspendidos); cierre != nil {
 		defer cierre()
 	}
 
@@ -60,7 +64,7 @@ func main() {
 
 // conectarNats activa el consumo de fallos.entrada por JetStream si NATS está
 // configurado. Cada fallo válido se reenvía a fallos.validados.
-func conectarNats(claveTribunal []byte) func() {
+func conectarNats(claveTribunal []byte, suspendidos suspension.Registro) func() {
 	url := os.Getenv("NATS_URL")
 	if url == "" {
 		log.Println("ms-validador: NATS no configurado; solo HTTP")
@@ -83,7 +87,7 @@ func conectarNats(claveTribunal []byte) func() {
 	}
 	verificador := crypto.VerificadorEd25519{}
 	if _, err := flujo.Consumir(contracts.AsuntoEntrada, contracts.DurableValidador, func(datos []byte) error {
-		return procesarFalloEntrante(datos, verificador, claveTribunal, func(validado []byte) error {
+		return procesarFalloEntrante(datos, verificador, claveTribunal, suspendidos, func(validado []byte) error {
 			return flujo.Publicar(contracts.AsuntoValidados, validado)
 		})
 	}); err != nil {

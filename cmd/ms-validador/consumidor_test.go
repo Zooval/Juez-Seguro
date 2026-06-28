@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"juezseguro/core/internal/contracts"
+	"juezseguro/core/internal/suspension"
 )
 
 type verifFalso struct{ err error }
@@ -30,7 +31,7 @@ func bytesDeSobre(t *testing.T) []byte {
 
 func TestProcesarFalloEntranteValidoReenvia(t *testing.T) {
 	reenviado := false
-	err := procesarFalloEntrante(bytesDeSobre(t), verifFalso{nil}, []byte("k"), func([]byte) error {
+	err := procesarFalloEntrante(bytesDeSobre(t), verifFalso{nil}, []byte("k"), nil, func([]byte) error {
 		reenviado = true
 		return nil
 	})
@@ -41,7 +42,7 @@ func TestProcesarFalloEntranteValidoReenvia(t *testing.T) {
 
 func TestProcesarFalloEntranteFirmaInvalidaSeDescarta(t *testing.T) {
 	reenviado := false
-	err := procesarFalloEntrante(bytesDeSobre(t), verifFalso{errors.New("mala")}, []byte("k"), func([]byte) error {
+	err := procesarFalloEntrante(bytesDeSobre(t), verifFalso{errors.New("mala")}, []byte("k"), nil, func([]byte) error {
 		reenviado = true
 		return nil
 	})
@@ -53,8 +54,26 @@ func TestProcesarFalloEntranteFirmaInvalidaSeDescarta(t *testing.T) {
 	}
 }
 
+// SEC-07: aunque la firma sea válida, un firmante suspendido se descarta.
+func TestProcesarFalloEntranteFirmanteSuspendidoSeDescarta(t *testing.T) {
+	susp := suspension.NuevoEnMemoria()
+	susp.Suspender([]byte("k")) // misma clave que firma el sobre de prueba
+
+	reenviado := false
+	err := procesarFalloEntrante(bytesDeSobre(t), verifFalso{nil}, []byte("k"), susp, func([]byte) error {
+		reenviado = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("un firmante suspendido se descarta sin error; err=%v", err)
+	}
+	if reenviado {
+		t.Fatal("no debería reenviarse un fallo de un firmante suspendido")
+	}
+}
+
 func TestProcesarFalloEntranteJSONInvalido(t *testing.T) {
-	if err := procesarFalloEntrante([]byte("{ no json"), verifFalso{nil}, nil, func([]byte) error { return nil }); err != nil {
+	if err := procesarFalloEntrante([]byte("{ no json"), verifFalso{nil}, nil, nil, func([]byte) error { return nil }); err != nil {
 		t.Fatalf("un sobre ilegible se descarta sin error; err=%v", err)
 	}
 }

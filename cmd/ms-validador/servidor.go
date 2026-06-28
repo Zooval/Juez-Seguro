@@ -8,6 +8,7 @@ import (
 
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/crypto"
+	"juezseguro/core/internal/suspension"
 )
 
 // Servidor es el microservicio validador: comprueba la integridad del documento
@@ -19,11 +20,19 @@ import (
 type Servidor struct {
 	verificador   crypto.VerificadorFirmaGrupo
 	claveTribunal []byte
+	suspendidos   suspension.Registro // opcional; nil = ninguna clave suspendida
 }
 
 // NuevoServidor arma el validador con su verificador y la clave del tribunal.
 func NuevoServidor(verificador crypto.VerificadorFirmaGrupo, claveTribunal []byte) *Servidor {
 	return &Servidor{verificador: verificador, claveTribunal: claveTribunal}
+}
+
+// ConSuspensiones habilita el rechazo de fallos firmados por una clave suspendida
+// (SEC-07): aunque la firma sea válida, si el firmante está suspendido se rechaza.
+func (s *Servidor) ConSuspensiones(r suspension.Registro) *Servidor {
+	s.suspendidos = r
+	return s
 }
 
 // Rutas registra los endpoints.
@@ -59,6 +68,11 @@ func (s *Servidor) validar(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.verificador.Verificar(sobre.DocumentoCifrado, sobre.FirmaGrupo, s.claveTribunal); err != nil {
 		responderJSON(w, http.StatusUnauthorized, respuestaValidacion{Valido: false, Motivo: "firma de grupo inválida"})
+		return
+	}
+	// SEC-07: aunque la firma sea válida, un firmante suspendido se rechaza.
+	if s.suspendidos != nil && s.suspendidos.EstaSuspendida(sobre.ClavePublicaTribunal) {
+		responderJSON(w, http.StatusForbidden, respuestaValidacion{Valido: false, Motivo: "firmante suspendido"})
 		return
 	}
 	recibo := crypto.HashDocumento(sobre.DocumentoCifrado)
