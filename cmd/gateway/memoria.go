@@ -7,6 +7,7 @@ import (
 
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
+	"juezseguro/core/internal/expedientes"
 )
 
 // Adaptadores en memoria de los puertos del gateway. En producción se sustituyen
@@ -103,4 +104,43 @@ func (s sinkAuditoria) RegistrarEvento(evento, sujeto string) {
 func (s sinkAuditoria) Alertar(evento, sujeto string) {
 	log.Printf("[ALERTA] %s sujeto=%s", evento, sujeto)
 	s.registro.Registrar(auditoria.Evento{Marca: time.Now(), Tipo: evento, Sujeto: sujeto})
+}
+
+// expedientesMemoria implementa AlmacenExpedientes (SEC-06). En producción se
+// sustituye por el Padrón de expedientes y el de habilitaciones de los jueces.
+type expedientesMemoria struct {
+	mu      sync.Mutex
+	exp     map[string]expedientes.Expediente
+	niveles map[string]expedientes.NivelAutorizacion
+}
+
+func (e *expedientesMemoria) Expediente(id string) (expedientes.Expediente, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	exp, ok := e.exp[id]
+	return exp, ok
+}
+
+func (e *expedientesMemoria) NivelDe(sujeto string) expedientes.NivelAutorizacion {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.niveles[sujeto] // ausente = NivelPublico (cero), denegación por defecto
+}
+
+func (e *expedientesMemoria) registrarExpediente(exp expedientes.Expediente) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.exp == nil {
+		e.exp = make(map[string]expedientes.Expediente)
+	}
+	e.exp[exp.ID] = exp
+}
+
+func (e *expedientesMemoria) asignarNivel(sujeto string, nivel expedientes.NivelAutorizacion) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.niveles == nil {
+		e.niveles = make(map[string]expedientes.NivelAutorizacion)
+	}
+	e.niveles[sujeto] = nivel
 }

@@ -10,6 +10,7 @@ import (
 
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
+	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
 	"juezseguro/core/internal/transito"
@@ -131,6 +132,32 @@ func TestAuditoriaSoloElAuditorConsultaYFiltra(t *testing.T) {
 	rec = peticion(t, srv, "/auditoria", peticionAuditoria{Sesion: identificar(t, srv, "juez.azul@tribunal")})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("un juez NO debería consultar logs: se esperaba 403, fue %d", rec.Code)
+	}
+}
+
+func TestExpedienteControlDeAccesoSEC06(t *testing.T) {
+	srv := nuevoGatewayDePrueba()
+	store := &expedientesMemoria{}
+	store.registrarExpediente(expedientes.Expediente{ID: "EXP-042", JuezAsignado: "juez.azul@tribunal", NivelRequerido: expedientes.NivelReservado})
+	store.asignarNivel("juez.azul@tribunal", expedientes.NivelReservado)
+	srv.ConExpedientes(store)
+
+	// Juez asignado con nivel suficiente: 200.
+	rec := peticion(t, srv, "/expediente", peticionExpediente{Sesion: identificar(t, srv, "juez.azul@tribunal"), ID: "EXP-042"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("el juez asignado debería ver su expediente: %d %s", rec.Code, rec.Body)
+	}
+
+	// Auditor (rol sin permiso de expedientes): 403.
+	rec = peticion(t, srv, "/expediente", peticionExpediente{Sesion: identificar(t, srv, "auditor@tribunal"), ID: "EXP-042"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("un auditor NO debería ver expedientes: se esperaba 403, fue %d", rec.Code)
+	}
+
+	// Expediente inexistente: 404.
+	rec = peticion(t, srv, "/expediente", peticionExpediente{Sesion: identificar(t, srv, "juez.azul@tribunal"), ID: "NO-EXISTE"})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("un expediente inexistente debería dar 404, fue %d", rec.Code)
 	}
 }
 

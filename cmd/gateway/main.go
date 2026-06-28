@@ -17,6 +17,7 @@ import (
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
+	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/mensajeria"
 	"juezseguro/core/internal/sesion"
@@ -33,13 +34,16 @@ func main() {
 	// bloqueos se vuelcan aquí (además del log) para que el auditor los consulte.
 	registro := auditoria.NuevoRegistroMemoria()
 	sink := sinkAuditoria{registro: registro}
-	sembrarDesarrollo(padron, roles)
+	expedientesStore := &expedientesMemoria{}
+	sembrarDesarrollo(padron, roles, expedientesStore)
 
 	identificador := identidad.NuevoServicio(padron)
 	autenticador := sesion.NuevoAutenticador([]byte(clave), nonces, sink)
 	control := acceso.NuevoControlIntentos(time.Now, sink)
 
-	servidor := NuevoServidor(identificador, autenticador, control, roles).ConAuditoria(registro)
+	servidor := NuevoServidor(identificador, autenticador, control, roles).
+		ConAuditoria(registro).
+		ConExpedientes(expedientesStore)
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -71,13 +75,21 @@ func main() {
 
 // sembrarDesarrollo registra identidades y roles de ejemplo para poder probar el
 // gateway localmente. En producción esto viene del Padrón/almacén real.
-func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria) {
+func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria) {
 	p.registrar("juez.azul@tribunal")
 	p.registrar("admin@tribunal")
 	p.registrar("auditor@tribunal")
 	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
 	r.AsignarRol("admin@tribunal", acceso.RolAdministrador)
 	r.AsignarRol("auditor@tribunal", acceso.RolAuditor)
+
+	// SEC-06: un expediente reservado asignado a la jueza azul, con su nivel.
+	e.registrarExpediente(expedientes.Expediente{
+		ID:             "EXP-042",
+		JuezAsignado:   "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado,
+	})
+	e.asignarNivel("juez.azul@tribunal", expedientes.NivelReservado)
 }
 
 // conectarNats habilita la emisión de fallos por JetStream si NATS está
