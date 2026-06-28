@@ -11,10 +11,18 @@ import (
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
+	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
 	"juezseguro/core/internal/transito"
 )
+
+// AlmacenExpedientes resuelve un expediente y el nivel de autorización de un
+// sujeto, para el control de acceso de SEC-06. Lo implementa main (Padrón/BD).
+type AlmacenExpedientes interface {
+	Expediente(id string) (expedientes.Expediente, bool)
+	NivelDe(sujeto string) expedientes.NivelAutorizacion
+}
 
 // Publicador encola un mensaje para procesamiento asíncrono. Lo implementa el
 // flujo JetStream; se inyecta opcionalmente para habilitar la emisión de fallos.
@@ -35,6 +43,7 @@ type Servidor struct {
 	publicador    Publicador // opcional; nil deshabilita POST /fallos
 	asuntoEntrada string
 	auditoria     auditoria.Registro // opcional; nil deshabilita POST /auditoria
+	expedientes   AlmacenExpedientes // opcional; nil deshabilita POST /expediente
 }
 
 // NuevoServidor arma el gateway con sus dependencias.
@@ -55,6 +64,12 @@ func (s *Servidor) ConAuditoria(r auditoria.Registro) *Servidor {
 	return s
 }
 
+// ConExpedientes habilita la consulta de expedientes con control de acceso (SEC-06).
+func (s *Servidor) ConExpedientes(a AlmacenExpedientes) *Servidor {
+	s.expedientes = a
+	return s
+}
+
 // Rutas registra los endpoints del gateway. Toda petición pasa primero por la
 // depuración de metadatos de red (SEC-26).
 func (s *Servidor) Rutas() http.Handler {
@@ -64,7 +79,62 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /accion", s.accion)
 	mux.HandleFunc("POST /fallos", s.emitirFallo)
 	mux.HandleFunc("POST /auditoria", s.consultarAuditoria)
+	mux.HandleFunc("POST /expediente", s.consultarExpediente)
 	return conDepuracion(mux)
+}
+
+type peticionExpediente struct {
+	Sesion tokenSesion `json:"sesion"`
+	ID     string      `json:"id"`
+}
+
+// consultarExpediente implementa SEC-06: verifica la sesión y aplica el control
+// de acceso al expediente (rol, asignación y nivel). Deniega con 403 si el
+// solicitante no está autorizado; 404 si el expediente no existe.
+func (s *Servidor) consultarExpediente(w http.ResponseWriter, r *http.Request) {
+	if s.expedientes == nil {
+		responderError(w, http.StatusServiceUnavailable, "expedientes no disponibles")
+		return
+	}
+
+	var pet peticionExpediente
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+
+	firma, err := hex.DecodeString(pet.Sesion.Firma)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
+		return
+	}
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
+		return
+	}
+
+	rol, ok := s.almacenRoles.RolDe(pet.Sesion.Sujeto)
+	if !ok {
+		responderError(w, http.StatusForbidden, "sin rol asignado")
+		return
+	}
+	exp, ok := s.expedientes.Expediente(pet.ID)
+	if !ok {
+		responderError(w, http.StatusNotFound, "expediente no encontrado")
+		return
+	}
+
+	solicitante := expedientes.Solicitante{
+		Sujeto: pet.Sesion.Sujeto,
+		Rol:    rol,
+		Nivel:  s.expedientes.NivelDe(pet.Sesion.Sujeto),
+	}
+	if err := expedientes.Autorizar(exp, solicitante); err != nil {
+		// SEC-06: denegación uniforme sin revelar el motivo exacto al solicitante.
+		responderError(w, http.StatusForbidden, "acceso denegado al expediente")
+		return
+	}
+	responderJSON(w, http.StatusOK, map[string]string{"id": exp.ID, "estado": "autorizado"})
 }
 
 // conDepuracion aplica SEC-26: elimina de cada petición entrante los metadatos de
