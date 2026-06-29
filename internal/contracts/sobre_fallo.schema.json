@@ -40,6 +40,12 @@
       "contentEncoding": "base64",
       "minLength": 1,
       "description": "Clave pública del tribunal contra la que se verifica la firma de grupo."
+    },
+    "cifrado_identidad": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 1,
+      "description": "Opcional (SEC-15). Identidad del juez cifrada hacia la clave de umbral de auditoría (ElGamal de umbral, forma C1||nonce||AEAD). El backend nunca la descifra; solo k auditores colaborando pueden revelarla."
     }
   }
 }

@@ -33,6 +33,12 @@ type SobreFallo struct {
 	DocumentoCifrado     []byte    `json:"documento_cifrado"`      // base64
 	FirmaGrupo           []byte    `json:"firma_grupo"`            // base64
 	ClavePublicaTribunal []byte    `json:"clave_publica_tribunal"` // base64
+	// CifradoIdentidad transporta la identidad del juez cifrada hacia la clave
+	// de umbral de auditoría (SEC-15: desanonimización por umbral). Es opcional:
+	// el backend NUNCA lo descifra ni lo necesita para validar (solo k auditores
+	// colaborando pueden revelarlo). Forma en alambre: C1(32)||nonce(24)||AEAD,
+	// producida por la crate `seguridad` (módulo `desanonimizacion`).
+	CifradoIdentidad []byte `json:"cifrado_identidad,omitempty"` // base64, opcional
 }
 
 // Validar aplica validación estructural estricta sobre el sobre recibido en la
