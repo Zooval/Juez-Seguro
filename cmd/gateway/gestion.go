@@ -1,0 +1,254 @@
+package main
+
+import (
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/auditoria"
+	"juezseguro/core/internal/expedientes"
+	"juezseguro/core/internal/persistencia"
+	"juezseguro/core/internal/sesion"
+)
+
+// verificarSesionYRol valida la credencial de sesión (SEC-04) y resuelve el rol
+// del sujeto (SEC-01). Escribe la respuesta de error y devuelve ok=false si la
+// sesión es inválida o el sujeto no tiene rol.
+func (s *Servidor) verificarSesionYRol(w http.ResponseWriter, tok tokenSesion) (string, acceso.Rol, bool) {
+	firma, err := hex.DecodeString(tok.Firma)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
+		return "", "", false
+	}
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: firma}); err != nil {
+		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
+		return "", "", false
+	}
+	rol, ok := s.almacenRoles.RolDe(tok.Sujeto)
+	if !ok {
+		responderError(w, http.StatusForbidden, "sin rol asignado")
+		return "", "", false
+	}
+	return tok.Sujeto, rol, true
+}
+
+type peticionCrearExpediente struct {
+	Sesion    tokenSesion `json:"sesion"`
+	Numero    string      `json:"numero"`
+	Tipo      string      `json:"tipo"`
+	Fiscalia  string      `json:"fiscalia"`
+	Procesado string      `json:"procesado"`
+	Hechos    string      `json:"hechos"`
+	Nivel     int         `json:"nivel"`
+}
+
+// crearExpediente implementa el alta de una causa por el Secretario y su
+// asignación a un juez POR SORTEO (separación de funciones: el secretario no
+// juzga). Deniega 403 a cualquier rol sin `gestionar_expedientes`.
+func (s *Servidor) crearExpediente(w http.ResponseWriter, r *http.Request) {
+	if s.gestionExp == nil {
+		responderError(w, http.StatusServiceUnavailable, "gestión de expedientes no disponible")
+		return
+	}
+	var pet peticionCrearExpediente
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	_, rol, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	if err := acceso.Autorizar(rol, acceso.FuncGestionarExpedientes); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para gestionar expedientes")
+		return
+	}
+	if strings.TrimSpace(pet.Numero) == "" || strings.TrimSpace(pet.Procesado) == "" {
+		responderError(w, http.StatusBadRequest, "el expediente requiere número y procesado")
+		return
+	}
+	nivel, err := nivelDesde(pet.Nivel)
+	if err != nil {
+		responderError(w, http.StatusBadRequest, "nivel de reserva inválido")
+		return
+	}
+
+	// Sorteo de asignación entre los jueces habilitados para el nivel.
+	candidatos := s.gestionExp.JuecesElegibles(nivel)
+	juez, err := expedientes.Sortear(candidatos, s.fuenteSorteo)
+	if err != nil {
+		if errors.Is(err, expedientes.ErrSinJuecesElegibles) {
+			responderError(w, http.StatusConflict, "no hay jueces habilitados para el nivel de la causa")
+			return
+		}
+		responderError(w, http.StatusInternalServerError, "no se pudo sortear el juez")
+		return
+	}
+
+	id, err := persistencia.GenerarUUIDv7()
+	if err != nil {
+		responderError(w, http.StatusInternalServerError, "no se pudo generar el identificador")
+		return
+	}
+	tipo := pet.Tipo
+	if strings.TrimSpace(tipo) == "" {
+		tipo = "penal"
+	}
+	exp := expedientes.Expediente{
+		ID:             "EXP-" + id,
+		Numero:         pet.Numero,
+		Tipo:           tipo,
+		Partes:         expedientes.Partes{Fiscalia: pet.Fiscalia, Procesado: pet.Procesado},
+		Hechos:         pet.Hechos,
+		JuezAsignado:   juez,
+		NivelRequerido: nivel,
+		Estado:         expedientes.EstadoPendiente,
+		CreadoEn:       time.Now(),
+	}
+	if err := s.gestionExp.Crear(exp); err != nil {
+		responderError(w, http.StatusConflict, "no se pudo crear el expediente")
+		return
+	}
+
+	if s.auditoria != nil {
+		s.auditoria.Registrar(auditoria.Evento{
+			Marca:            time.Now(),
+			Tipo:             "expediente_asignado",
+			Sujeto:           juez,
+			EstadoValidacion: exp.ID,
+		})
+	}
+	responderJSON(w, http.StatusCreated, map[string]string{
+		"id":            exp.ID,
+		"numero":        exp.Numero,
+		"juez_asignado": juez,
+		"estado":        string(exp.Estado),
+	})
+}
+
+type peticionMisExpedientes struct {
+	Sesion tokenSesion `json:"sesion"`
+}
+
+type resumenExpediente struct {
+	ID        string `json:"id"`
+	Numero    string `json:"numero"`
+	Tipo      string `json:"tipo"`
+	Procesado string `json:"procesado"`
+	Estado    string `json:"estado"`
+}
+
+// misExpedientes lista las causas asignadas al juez de la sesión, aplicando el
+// control de acceso por nivel (SEC-06): solo se devuelven las que el juez está
+// habilitado a ver.
+func (s *Servidor) misExpedientes(w http.ResponseWriter, r *http.Request) {
+	if s.gestionExp == nil || s.expedientes == nil {
+		responderError(w, http.StatusServiceUnavailable, "expedientes no disponibles")
+		return
+	}
+	var pet peticionMisExpedientes
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	sujeto, rol, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	if err := acceso.Autorizar(rol, acceso.FuncConsultarExpediente); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para consultar expedientes")
+		return
+	}
+	nivel := s.expedientes.NivelDe(sujeto)
+	vista := make([]resumenExpediente, 0)
+	for _, e := range s.gestionExp.DeJuez(sujeto) {
+		sol := expedientes.Solicitante{Sujeto: sujeto, Rol: rol, Nivel: nivel}
+		if expedientes.Autorizar(e, sol) == nil {
+			vista = append(vista, resumenExpediente{
+				ID:        e.ID,
+				Numero:    e.Numero,
+				Tipo:      e.Tipo,
+				Procesado: e.Partes.Procesado,
+				Estado:    string(e.Estado),
+			})
+		}
+	}
+	responderJSON(w, http.StatusOK, vista)
+}
+
+type peticionProvision struct {
+	Sesion        tokenSesion `json:"sesion"`
+	Identificador string      `json:"identificador"`
+	Rol           string      `json:"rol"`
+	Nivel         int         `json:"nivel"` // solo si rol = juez
+}
+
+// provisionarUsuario da de alta una cuenta y le asigna un rol (provisioning por
+// el Administrador). La asignación de rol pasa por GestorRoles, que aplica la
+// separación de funciones y deja traza (RF-01 criterio 3).
+func (s *Servidor) provisionarUsuario(w http.ResponseWriter, r *http.Request) {
+	if s.altaCuentas == nil || s.gestorRoles == nil {
+		responderError(w, http.StatusServiceUnavailable, "provisioning no disponible")
+		return
+	}
+	var pet peticionProvision
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	_, rolActor, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	if err := acceso.Autorizar(rolActor, acceso.FuncGestionarUsuarios); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para gestionar usuarios")
+		return
+	}
+	if strings.TrimSpace(pet.Identificador) == "" {
+		responderError(w, http.StatusBadRequest, "se requiere el identificador de la cuenta")
+		return
+	}
+	nuevoRol := acceso.Rol(pet.Rol)
+
+	// Asignación de rol primero (valida rol y permiso del actor, y audita). Si el
+	// rol es inválido no se registra la identidad, evitando cuentas huérfanas.
+	if err := s.gestorRoles.CambiarRol(rolActor, pet.Identificador, nuevoRol); err != nil {
+		switch {
+		case errors.Is(err, acceso.ErrRolDesconocido):
+			responderError(w, http.StatusBadRequest, "rol desconocido")
+		default:
+			responderError(w, http.StatusForbidden, "no autorizado a asignar roles")
+		}
+		return
+	}
+	s.altaCuentas.Registrar(pet.Identificador)
+
+	// Un juez necesita además su habilitación de nivel (para el sorteo y SEC-06).
+	if nuevoRol == acceso.RolJuez && s.gestionExp != nil {
+		nivel, err := nivelDesde(pet.Nivel)
+		if err != nil {
+			responderError(w, http.StatusBadRequest, "nivel de habilitación inválido para el juez")
+			return
+		}
+		s.gestionExp.RegistrarJuez(pet.Identificador, nivel)
+	}
+	responderJSON(w, http.StatusCreated, map[string]string{
+		"identificador": pet.Identificador,
+		"rol":           string(nuevoRol),
+		"estado":        "provisionado",
+	})
+}
+
+// nivelDesde traduce el nivel numérico de la petición al tipo del dominio,
+// rechazando valores fuera del rango público/reservado/secreto.
+func nivelDesde(n int) (expedientes.NivelAutorizacion, error) {
+	switch expedientes.NivelAutorizacion(n) {
+	case expedientes.NivelPublico, expedientes.NivelReservado, expedientes.NivelSecreto:
+		return expedientes.NivelAutorizacion(n), nil
+	default:
+		return 0, errors.New("nivel de autorización fuera de rango")
+	}
+}
