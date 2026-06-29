@@ -1,25 +1,45 @@
-# --- Secretos y certificados (NUNCA versionar llaves privadas) ---
-infra-ops/certs/
-infra-ops/.env
+# 1. Secretos y Credenciales
 .env
+.env.*
 *.pem
 *.key
+*.cert
+*.crt
+*.pfx
+# Excepción explícita: Se permite el certificado público raíz para el TLS Pinning de Tauri
+!cliente-magistrado/src-tauri/certs/api_gateway_root.der
 
-# --- Go ---
-/bin/
-*.exe
-*.test
-*.out
+# 2. Persistencia Local (Patrón Outbox del Juez)
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
 
-# --- Node / Tauri (cliente) ---
-node_modules/
+cliente-magistrado/node_modules/
 cliente-magistrado/dist/
-cliente-magistrado/src-tauri/target/
-cliente-magistrado/crates/*/target/
+cliente-magistrado/build/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.eslintcache
 
-# --- Sistema operativo / editor ---
+cliente-magistrado/src-tauri/target/
+**/*.rs.bk
+
+backend-core/bin/
+backend-core/cmd/**/*.exe
+backend-core/**/*.test
+backend-core/**/*.out
+backend-core/vendor/
+
+.vscode/
+.idea/
+.zed/
+*.suo
+*.sln
+*.sw?
 .DS_Store
 Thumbs.db
-.idea/
-.vscode/*
-!.vscode/extensions.json
+
+/docs

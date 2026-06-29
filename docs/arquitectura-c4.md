@@ -66,14 +66,14 @@ C4Container
 |---|---|---|
 | Cliente Tauri | Generación local de claves; entropía OsRng verificada; purga de memoria (zeroize); firma FROST-ed25519; **outbox SQLCipher** (cifrado en reposo) + clave en Credential Manager; **saneamiento de metadatos**; **jitter** | SEC-08/09/11/10·29/27/14 — implementado |
 | API Gateway | Identificación anti-enumeración; credencial de sesión HMAC con nonce de un solo uso; lockout por intentos; RBAC; **scrubbing de metadatos de red** | SEC-02/04/05/01·26 — *26 pendiente* |
-| MS Validador | Verificación de firma de grupo (Ed25519 RFC 8032); integridad SHA-256; ventana anti-replay 10 min | SEC-10/13/16/17 — implementado; *umbral k-de-n (SEC-15/DKG) provisional* |
+| MS Validador | Verificación de firma de grupo (Ed25519 RFC 8032); integridad SHA-256; ventana anti-replay 10 min | SEC-10/13/16/17 — implementado; **umbral k-de-n real (SEC-15/DKG) implementado** (el validador no cambia: FROST(Ed25519)=Ed25519) |
 | MS Persistencia | Ledger encadenado por hash (inmutabilidad); idempotencia anti-replay por nonce | SEC-12/18/19/… |
 | NATS | mTLS mutuo; consumidores durables | SEC-28 |
 | PostgreSQL (x2) | Aislamiento físico (subredes/credenciales distintas); RLS; TLS | SEC-21/22/… |
 
 ## Notas de honestidad (estado real)
 - **mTLS cliente↔backend:** hoy el gateway expone HTTP plano; mTLS efectivo requiere **Traefik** (planeado).
-- **Firma de grupo umbral (SEC-15/DKG):** provisional (Ed25519 de una clave), no k-de-n real.
+- **Firma de grupo umbral (SEC-15/DKG):** **implementada** (k-de-n real). Ceremonia DKG FROST (`seguridad::dkg`), firma de umbral (`seguridad::firma_umbral`) y desanonimización por umbral (`seguridad::desanonimizacion`, ElGamal de umbral). La clave de grupo del DKG es el nuevo `TRIBUNAL_CLAVE_PUBLICA`; el validador la verifica sin cambios. Herramienta de ceremonia: `crates/ceremonia-dkg`. Detalle en [sec15-dkg-plan.md](sec15-dkg-plan.md) (§ "Estado: implementado").
 - **Cifrado del documento (AES-256):** existe `internal/cifrado` pero **no cableado** en el flujo.
 - **Anti-replay:** ventana de 10 min implementada; **KV de NATS con TTL** pendiente.
 - **Portal web** y **notarización Trillian/OpenTimestamps:** planeados.

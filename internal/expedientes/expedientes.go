@@ -18,6 +18,7 @@ package expedientes
 
 import (
 	"errors"
+	"time"
 
 	"juezseguro/core/internal/acceso"
 )
@@ -40,12 +41,38 @@ var (
 	ErrNivelInsuficiente = errors.New("expedientes: nivel de autorización insuficiente")
 )
 
-// Expediente es un expediente restringido con su juez asignado y el nivel mínimo
-// requerido para visualizarlo.
+// EstadoExpediente refleja el punto del ciclo de vida de la causa.
+type EstadoExpediente string
+
+const (
+	// EstadoPendiente: asignado a un juez, aún sin sentencia.
+	EstadoPendiente EstadoExpediente = "pendiente"
+	// EstadoResuelto: el juez ya dictó y firmó la sentencia.
+	EstadoResuelto EstadoExpediente = "resuelto"
+)
+
+// Partes identifica a los intervinientes de la causa penal. No incluye al juez:
+// el anonimato del emisor se preserva por diseño (la identidad del juez nunca se
+// embebe en el expediente público ni en la sentencia).
+type Partes struct {
+	Fiscalia  string
+	Procesado string
+}
+
+// Expediente es una causa con su juez asignado y el nivel mínimo requerido para
+// visualizarla (SEC-06), más los metadatos del caso penal. Los campos de control
+// de acceso (JuezAsignado, NivelRequerido) son los que consume Autorizar; el
+// resto es contenido de la causa.
 type Expediente struct {
 	ID             string
+	Numero         string // número de causa legible, p. ej. "2026-00042"
+	Tipo           string // tipo de proceso, p. ej. "penal"
+	Partes         Partes
+	Hechos         string
 	JuezAsignado   string
 	NivelRequerido NivelAutorizacion
+	Estado         EstadoExpediente
+	CreadoEn       time.Time
 }
 
 // Solicitante es quien intenta consultar: su identidad, su rol (SEC-01) y su

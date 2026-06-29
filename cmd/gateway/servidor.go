@@ -24,6 +24,21 @@ type AlmacenExpedientes interface {
 	NivelDe(sujeto string) expedientes.NivelAutorizacion
 }
 
+// GestionExpedientes administra el ciclo de la causa: alta (Secretario), listado
+// por juez (SEC-06) y padrón de jueces elegibles para el sorteo de asignación.
+type GestionExpedientes interface {
+	Crear(exp expedientes.Expediente) error
+	DeJuez(sujeto string) []expedientes.Expediente
+	JuecesElegibles(nivel expedientes.NivelAutorizacion) []string
+	RegistrarJuez(sujeto string, nivel expedientes.NivelAutorizacion)
+}
+
+// AltaCuentas da de alta una identidad en el Padrón (provisioning por el
+// administrador). La asignación de rol va aparte, por GestorRoles (con traza).
+type AltaCuentas interface {
+	Registrar(identificador string)
+}
+
 // Publicador encola un mensaje para procesamiento asíncrono. Lo implementa el
 // flujo JetStream; se inyecta opcionalmente para habilitar la emisión de fallos.
 type Publicador interface {
@@ -44,6 +59,10 @@ type Servidor struct {
 	asuntoEntrada string
 	auditoria     auditoria.Registro // opcional; nil deshabilita POST /auditoria
 	expedientes   AlmacenExpedientes // opcional; nil deshabilita POST /expediente
+	gestionExp    GestionExpedientes // opcional; nil deshabilita alta/listado de causas
+	altaCuentas   AltaCuentas        // opcional; nil deshabilita provisioning
+	gestorRoles   *acceso.GestorRoles
+	fuenteSorteo  expedientes.FuenteAleatoria // por defecto FuenteCripto
 }
 
 // NuevoServidor arma el gateway con sus dependencias.
@@ -70,6 +89,32 @@ func (s *Servidor) ConExpedientes(a AlmacenExpedientes) *Servidor {
 	return s
 }
 
+// ConGestionExpedientes habilita el alta/listado de causas y el sorteo de
+// asignación. Usa FuenteCripto por defecto para el sorteo (impredecible).
+func (s *Servidor) ConGestionExpedientes(g GestionExpedientes) *Servidor {
+	s.gestionExp = g
+	if s.fuenteSorteo == nil {
+		s.fuenteSorteo = expedientes.FuenteCripto{}
+	}
+	return s
+}
+
+// ConProvisioning habilita el alta de cuentas y la asignación de rol auditada
+// (administrador). El gestor de roles aplica la separación de funciones y deja
+// traza (RF-01 criterio 3).
+func (s *Servidor) ConProvisioning(alta AltaCuentas, gestor *acceso.GestorRoles) *Servidor {
+	s.altaCuentas = alta
+	s.gestorRoles = gestor
+	return s
+}
+
+// ConFuenteSorteo sustituye la fuente de aleatoriedad del sorteo (para pruebas
+// deterministas).
+func (s *Servidor) ConFuenteSorteo(f expedientes.FuenteAleatoria) *Servidor {
+	s.fuenteSorteo = f
+	return s
+}
+
 // Rutas registra los endpoints del gateway. Toda petición pasa primero por la
 // depuración de metadatos de red (SEC-26).
 func (s *Servidor) Rutas() http.Handler {
@@ -80,6 +125,9 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /fallos", s.emitirFallo)
 	mux.HandleFunc("POST /auditoria", s.consultarAuditoria)
 	mux.HandleFunc("POST /expediente", s.consultarExpediente)
+	mux.HandleFunc("POST /expedientes", s.crearExpediente)
+	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
+	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
 	return conDepuracion(mux)
 }
 

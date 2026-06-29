@@ -29,7 +29,8 @@ body {
 
 .cabecera {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   border-bottom: 1px solid var(--borde);
   padding-bottom: 1rem;
@@ -156,4 +157,166 @@ button.secundario:hover {
 
 .oculto {
   display: none;
+}
+
+/* --- Barra de estado (entropía/sesión) --- */
+.estado-barra {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pildora {
+  font-size: 0.75rem;
+  color: var(--tenue);
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  white-space: nowrap;
+}
+
+.pildora.mala {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+/* --- Cabecera interna de tarjeta --- */
+.cabecera-tarjeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+button.pequeno {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+}
+
+/* --- Campos de formulario --- */
+.campo {
+  margin: 0.5rem 0 0.75rem;
+}
+
+.campo label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--tenue);
+  margin-bottom: 0.3rem;
+}
+
+.campo input,
+.campo select,
+.campo textarea {
+  width: 100%;
+}
+
+select {
+  background: #0c1117;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  color: var(--texto);
+  padding: 0.6rem 0.75rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+}
+
+.opciones {
+  display: flex;
+  gap: 1.25rem;
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--texto);
+  font-size: 0.95rem;
+}
+
+.radio input {
+  flex: none;
+  min-width: 0;
+}
+
+.bloque {
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  padding: 0.5rem 1rem 1rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.bloque legend {
+  color: var(--tenue);
+  font-size: 0.85rem;
+  padding: 0 0.4rem;
+}
+
+/* --- Bandeja de expedientes --- */
+.lista-expedientes {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+
+.lista-expedientes .expediente {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: #0c1117;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.exp-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.exp-sub {
+  color: var(--tenue);
+  font-size: 0.8rem;
+}
+
+.lista-expedientes li.error {
+  color: var(--error);
+  font-size: 0.85rem;
+}
+
+.vacio {
+  color: var(--tenue);
+  font-size: 0.9rem;
+}
+
+/* --- Encabezado de la sentencia --- */
+.encabezado-sentencia {
+  background: #0c1117;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  padding: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.encabezado-sentencia p {
+  margin: 0.35rem 0;
+  font-size: 0.9rem;
+}
+
+.etiqueta {
+  display: inline-block;
+  min-width: 90px;
+  color: var(--tenue);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nota-anonimato {
+  color: var(--tenue);
+  font-size: 0.8rem;
+  border-top: 1px dashed var(--borde);
+  padding-top: 0.4rem;
 }
