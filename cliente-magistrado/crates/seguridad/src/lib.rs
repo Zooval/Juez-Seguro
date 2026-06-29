@@ -7,7 +7,10 @@
 //! el framework de la aplicación.
 
 pub mod claves;
+pub mod desanonimizacion;
+pub mod dkg;
 pub mod entropia;
+pub mod firma_umbral;
 pub mod jitter;
 pub mod outbox;
 pub mod purga;

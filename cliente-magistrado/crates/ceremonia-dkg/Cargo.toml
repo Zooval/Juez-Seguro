@@ -1,0 +1,21 @@
+[package]
+name = "ceremonia-dkg"
+version = "0.1.0"
+edition = "2021"
+description = "Herramienta de ceremonia DKG (SEC-15): genera la clave de grupo k-de-n del tribunal y firma fallos por umbral, emitiendo un SobreFallo listo para el gateway."
+
+[[bin]]
+name = "ceremonia-dkg"
+path = "src/main.rs"
+
+[dependencies]
+# Núcleo cripto: ceremonia DKG y firma de umbral (SEC-15).
+seguridad = { path = "../seguridad" }
+# Serialización del SobreFallo en el formato del contrato Go.
+serde_json = "1"
+# Codificación base64 de los campos []byte del SobreFallo.
+base64 = "0.22"
+# Nonce UUIDv7 del sobre (anti-replay, sección 5 del contexto).
+uuid = { version = "1", features = ["v7"] }
+# Marca de tiempo RFC3339 del sobre.
+time = { version = "0.3", features = ["formatting"] }

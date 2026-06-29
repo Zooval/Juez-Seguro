@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -64,6 +65,40 @@ func TestSobreFalloRoundTrip(t *testing.T) {
 	}
 	if err := recuperado.Validar(ahora); err != nil {
 		t.Fatalf("el sobre recuperado no validó: %v", err)
+	}
+}
+
+// SEC-15: el campo opcional cifrado_identidad va y vuelve íntegro y NO altera
+// la validación estructural (no es requerido); cuando está vacío se omite del
+// JSON, conservando la compatibilidad con sobres previos.
+func TestSobreFalloCifradoIdentidadOpcional(t *testing.T) {
+	ahora := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
+
+	// Sin el campo: el JSON no debe incluir la clave (omitempty) y sigue válido.
+	sinCampo, err := sobreValido(ahora).Serializar()
+	if err != nil {
+		t.Fatalf("Serializar() devolvió error: %v", err)
+	}
+	if len(sinCampo) == 0 || bytes.Contains(sinCampo, []byte("cifrado_identidad")) {
+		t.Fatalf("un sobre sin identidad cifrada no debe emitir el campo: %s", sinCampo)
+	}
+
+	// Con el campo: round-trip íntegro y validación correcta (sigue siendo opcional).
+	conCampo := sobreValido(ahora)
+	conCampo.CifradoIdentidad = []byte{0xAA, 0xBB, 0xCC}
+	datos, err := conCampo.Serializar()
+	if err != nil {
+		t.Fatalf("Serializar() devolvió error: %v", err)
+	}
+	recuperado, err := DeserializarSobreFallo(datos)
+	if err != nil {
+		t.Fatalf("DeserializarSobreFallo() devolvió error: %v", err)
+	}
+	if string(recuperado.CifradoIdentidad) != string(conCampo.CifradoIdentidad) {
+		t.Fatalf("el round-trip alteró cifrado_identidad: %v vs %v", recuperado.CifradoIdentidad, conCampo.CifradoIdentidad)
+	}
+	if err := recuperado.Validar(ahora); err != nil {
+		t.Fatalf("el campo opcional no debe afectar la validación: %v", err)
 	}
 }
 
