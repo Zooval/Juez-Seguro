@@ -40,10 +40,15 @@ func main() {
 	identificador := identidad.NuevoServicio(padron)
 	autenticador := sesion.NuevoAutenticador([]byte(clave), nonces, sink)
 	control := acceso.NuevoControlIntentos(time.Now, sink)
+	// Gestor de roles con traza de auditoría: el administrador asigna roles y cada
+	// cambio queda registrado (RF-01 criterio 3).
+	gestorRoles := acceso.NuevoGestorRoles(roles, sink)
 
 	servidor := NuevoServidor(identificador, autenticador, control, roles).
 		ConAuditoria(registro).
-		ConExpedientes(expedientesStore)
+		ConExpedientes(expedientesStore).
+		ConGestionExpedientes(expedientesStore).
+		ConProvisioning(padron, gestorRoles)
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -73,23 +78,49 @@ func main() {
 	}
 }
 
-// sembrarDesarrollo registra identidades y roles de ejemplo para poder probar el
-// gateway localmente. En producción esto viene del Padrón/almacén real.
+// sembrarDesarrollo siembra el bootstrap de demo: el Administrador raíz (ancla de
+// confianza del génesis) y un conjunto de cuentas con separación de funciones,
+// para poder recorrer el flujo completo en tiempo real. En producción esto viene
+// del Padrón real y de la ceremonia de provisioning.
 func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria) {
-	p.registrar("juez.azul@tribunal")
+	// Génesis: el Administrador raíz. A partir de él se provisiona el resto.
 	p.registrar("admin@tribunal")
-	p.registrar("auditor@tribunal")
-	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
 	r.AsignarRol("admin@tribunal", acceso.RolAdministrador)
+
+	// Secretaría (asigna causas; no juzga).
+	p.registrar("secretario@tribunal")
+	r.AsignarRol("secretario@tribunal", acceso.RolSecretario)
+
+	// Jueces con distinto nivel de habilitación (candidatos del sorteo).
+	p.registrar("juez.azul@tribunal")
+	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
+	e.registrarJuez("juez.azul@tribunal", expedientes.NivelReservado)
+
+	p.registrar("juez.rojo@tribunal")
+	r.AsignarRol("juez.rojo@tribunal", acceso.RolJuez)
+	e.registrarJuez("juez.rojo@tribunal", expedientes.NivelSecreto)
+
+	// Auditores (n=3): quórum para la revelación por umbral (SEC-15).
+	for _, a := range []string{"auditor.uno@tribunal", "auditor.dos@tribunal", "auditor.tres@tribunal"} {
+		p.registrar(a)
+		r.AsignarRol(a, acceso.RolAuditor)
+	}
+	// Compatibilidad con material previo de pruebas.
+	p.registrar("auditor@tribunal")
 	r.AsignarRol("auditor@tribunal", acceso.RolAuditor)
 
-	// SEC-06: un expediente reservado asignado a la jueza azul, con su nivel.
+	// Causas de ejemplo ya asignadas (las nuevas se crean por sorteo vía API).
 	e.registrarExpediente(expedientes.Expediente{
 		ID:             "EXP-042",
+		Numero:         "2026-00042",
+		Tipo:           "penal",
+		Partes:         expedientes.Partes{Fiscalia: "Fiscalía General", Procesado: "N. N."},
+		Hechos:         "Presunto delito contra la propiedad.",
 		JuezAsignado:   "juez.azul@tribunal",
 		NivelRequerido: expedientes.NivelReservado,
+		Estado:         expedientes.EstadoPendiente,
+		CreadoEn:       time.Now(),
 	})
-	e.asignarNivel("juez.azul@tribunal", expedientes.NivelReservado)
 }
 
 // conectarNats habilita la emisión de fallos por JetStream si NATS está

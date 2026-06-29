@@ -18,6 +18,7 @@ type Rol string
 
 const (
 	RolJuez            Rol = "juez"
+	RolSecretario      Rol = "secretario"
 	RolAuditor         Rol = "auditor"
 	RolAdministrador   Rol = "administrador"
 	RolOperadorTecnico Rol = "operador_tecnico"
@@ -31,6 +32,9 @@ const (
 	FuncEmitirFallo         Funcion = "emitir_fallo"
 	FuncFirmarFallo         Funcion = "firmar_fallo"
 	FuncConsultarExpediente Funcion = "consultar_expediente"
+	// Exclusiva del secretario: crear y asignar causas. Separación de funciones:
+	// quien reparte los casos NO juzga ni se autoasigna (SEC-01/SEC-06).
+	FuncGestionarExpedientes Funcion = "gestionar_expedientes"
 	// Exclusivas del auditor.
 	FuncConsultarLogs    Funcion = "consultar_logs"
 	FuncRevisarAuditoria Funcion = "revisar_auditoria"
@@ -44,13 +48,17 @@ const (
 )
 
 // permisosPorRol define, con privilegio mínimo y funciones disjuntas, qué puede
-// ejercer cada rol. La separación juez/administrador/auditor/operador es
-// deliberada: ningún rol acumula poderes de otro.
+// ejercer cada rol. La separación secretario/juez/auditor/administrador/operador
+// es deliberada: ningún rol acumula poderes de otro (el secretario asigna causas
+// pero no juzga; el juez juzga pero no se autoasigna).
 var permisosPorRol = map[Rol]map[Funcion]bool{
 	RolJuez: {
 		FuncEmitirFallo:         true,
 		FuncFirmarFallo:         true,
 		FuncConsultarExpediente: true,
+	},
+	RolSecretario: {
+		FuncGestionarExpedientes: true,
 	},
 	RolAuditor: {
 		FuncConsultarLogs:    true,

@@ -11,49 +11,124 @@
   <body>
     <main class="app">
       <header class="cabecera">
-        <h1>El Juez Seguro</h1>
-        <span class="subtitulo">Cliente del Magistrado</span>
+        <div>
+          <h1>El Juez Seguro</h1>
+          <span class="subtitulo">Cliente del Magistrado</span>
+        </div>
+        <div class="estado-barra" id="estado-barra">
+          <span class="pildora" id="pildora-entropia" title="Salud del generador de aleatoriedad (SEC-09)">entropía —</span>
+          <span class="pildora oculto" id="pildora-sesion"></span>
+          <button id="btn-cerrar" type="button" class="secundario oculto">Cerrar sesión</button>
+        </div>
       </header>
 
-      <!-- Sesión -->
+      <!-- Pantalla 1: Acceso / desbloqueo -->
       <section class="tarjeta" id="panel-login">
         <h2>Acceso</h2>
-        <p class="ayuda">Inicie sesión para redactar y firmar fallos. La clave privada se genera localmente y nunca sale de este equipo.</p>
+        <p class="ayuda">
+          Inicie sesión para redactar y firmar sentencias. La clave privada se genera
+          y permanece <strong>localmente</strong>; nunca sale de este equipo (SEC-08/11).
+        </p>
+        <div class="campo">
+          <label for="entrada-sujeto">Identificador del magistrado</label>
+          <input id="entrada-sujeto" placeholder="p. ej. juez.azul@tribunal" autocomplete="off" />
+        </div>
         <div class="fila">
-          <input id="entrada-sujeto" placeholder="identificador del magistrado (p. ej. juez.azul@tribunal)" />
           <button id="btn-iniciar" type="button">Iniciar sesión</button>
         </div>
       </section>
 
-      <section class="tarjeta oculto" id="panel-sesion">
-        <h2>Sesión activa</h2>
-        <p>Magistrado: <strong id="txt-sujeto"></strong></p>
-        <p class="clave">Clave pública (Padrón): <code id="txt-clave"></code></p>
-        <button id="btn-cerrar" type="button" class="secundario">Cerrar sesión</button>
+      <!-- Pantalla 2: Bandeja de expedientes asignados -->
+      <section class="tarjeta oculto" id="panel-bandeja">
+        <div class="cabecera-tarjeta">
+          <h2>Expedientes asignados</h2>
+          <button id="btn-refrescar-bandeja" type="button" class="secundario pequeno">Actualizar</button>
+        </div>
+        <p class="ayuda">Solo se muestran las causas asignadas a usted y a su nivel de habilitación (SEC-06).</p>
+        <ul class="lista-expedientes" id="lista-expedientes"></ul>
+        <p class="vacio oculto" id="bandeja-vacia">No tiene expedientes asignados pendientes.</p>
       </section>
 
-      <!-- Emisión de fallo -->
-      <section class="tarjeta" id="panel-fallo">
-        <h2>Emitir fallo</h2>
-        <textarea id="entrada-fallo" rows="5" placeholder="Redacte el fallo..."></textarea>
+      <!-- Pantalla 3-4: Composición de la sentencia penal -->
+      <section class="tarjeta oculto" id="panel-sentencia">
+        <div class="cabecera-tarjeta">
+          <h2>Dictar sentencia</h2>
+          <button id="btn-volver" type="button" class="secundario pequeno">‹ Volver a la bandeja</button>
+        </div>
+
+        <div class="encabezado-sentencia">
+          <p><span class="etiqueta">Expediente</span> <strong id="sentencia-numero">—</strong></p>
+          <p><span class="etiqueta">Procesado</span> <span id="sentencia-procesado">—</span></p>
+          <p class="nota-anonimato">El encabezado se atribuye al <strong>Tribunal</strong>; su identidad no consta en la sentencia publicada (anonimato, SEC-13/16).</p>
+        </div>
+
+        <div class="campo">
+          <label for="entrada-considerandos">Considerandos (hechos probados y fundamentos de derecho)</label>
+          <textarea id="entrada-considerandos" rows="5" placeholder="Probada la materialidad y la responsabilidad..."></textarea>
+        </div>
+
+        <div class="campo">
+          <label>Veredicto</label>
+          <div class="opciones">
+            <label class="radio"><input type="radio" name="veredicto" value="culpable" checked /> Culpable</label>
+            <label class="radio"><input type="radio" name="veredicto" value="absuelto" /> Absuelto</label>
+          </div>
+        </div>
+
+        <!-- Bloque pena (si culpable) -->
+        <fieldset class="bloque" id="bloque-pena">
+          <legend>Pena</legend>
+          <div class="campo">
+            <label for="entrada-tipo-pena">Tipo</label>
+            <select id="entrada-tipo-pena">
+              <option value="privativa_libertad">Privativa de libertad</option>
+              <option value="multa">Multa</option>
+              <option value="mixta">Mixta (privación + multa)</option>
+            </select>
+          </div>
+          <div class="fila">
+            <div class="campo" id="campo-duracion">
+              <label for="entrada-duracion">Duración (meses)</label>
+              <input id="entrada-duracion" type="number" min="1" value="36" />
+            </div>
+            <div class="campo oculto" id="campo-multa">
+              <label for="entrada-multa">Multa (USD)</label>
+              <input id="entrada-multa" type="number" min="1" step="0.01" value="500" />
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Bloque absolución (si absuelto) -->
+        <fieldset class="bloque oculto" id="bloque-absolucion">
+          <legend>Absolución</legend>
+          <div class="campo">
+            <label for="entrada-motivo">Motivo de la absolución</label>
+            <textarea id="entrada-motivo" rows="2" placeholder="Duda razonable; falta de prueba de cargo..."></textarea>
+          </div>
+        </fieldset>
+
+        <div class="campo">
+          <label for="entrada-normas">Normas aplicadas (separadas por coma)</label>
+          <input id="entrada-normas" placeholder="COIP art. 189, COIP art. 44" />
+        </div>
+
         <div class="fila">
-          <button id="btn-emitir" type="button">Emitir fallo</button>
-          <button id="btn-revisar" type="button" class="secundario">Revisar metadatos</button>
-          <button id="btn-firmar" type="button" class="secundario">Solo firmar</button>
+          <button id="btn-revisar" type="button" class="secundario">Revisar (vista previa + saneamiento)</button>
+          <button id="btn-emitir" type="button">Firmar y emitir</button>
         </div>
         <p class="ayuda">
-          Antes de almacenarse, el documento se depura de metadatos de autor, dispositivo,
-          IP, sesión y ubicación (SEC-27). «Revisar metadatos» muestra qué se eliminará.
+          Antes de firmar, el documento se depura de metadatos (SEC-27) y se cifra la identidad
+          hacia la clave de auditoría (SEC-15). La transmisión es diferida (jitter, SEC-14).
         </p>
         <pre id="resultado" class="resultado"></pre>
       </section>
 
-      <!-- Cola local cifrada (SEC-29) -->
-      <section class="tarjeta" id="panel-outbox">
+      <!-- Pantalla 6: Cola local cifrada (SEC-29) -->
+      <section class="tarjeta oculto" id="panel-outbox">
         <h2>Cola local cifrada</h2>
         <p class="ayuda">
-          Los fallos se guardan cifrados en este equipo (SQLCipher) y se transmiten
-          cuando hay red. Si la conexión falla, quedan en cola y se reenvían sin volver a firmarse.
+          Las sentencias se guardan cifradas en este equipo (SQLCipher) y se transmiten
+          cuando hay red; si la conexión falla, quedan en cola y se reenvían sin volver a firmarse (SEC-29).
         </p>
         <p>Pendientes de entrega: <strong id="txt-pendientes">—</strong></p>
         <div class="fila">

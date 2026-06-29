@@ -227,6 +227,66 @@ fn estado_sesion(estado: tauri::State<EstadoCliente>) -> VistaSesion {
     }
 }
 
+/// Credencial de sesión del gateway (SEC-04), reenviada en cada consulta.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TokenSesionCliente {
+    sujeto: String,
+    nonce: String,
+    firma: String,
+}
+
+/// Resumen de un expediente asignado, tal como lo devuelve el gateway
+/// (`POST /mis-expedientes`). Solo metadatos del caso; sin identidad del juez.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ExpedienteResumen {
+    id: String,
+    numero: String,
+    tipo: String,
+    procesado: String,
+    estado: String,
+}
+
+/// SEC-06: lista los expedientes asignados al magistrado de la sesión activa.
+/// Pide una credencial fresca al gateway (`/identificacion`) y consulta
+/// `/mis-expedientes`; el backend filtra por asignación y nivel. Solo se ejecuta
+/// con sesión activa (SEC-03).
+#[tauri::command]
+fn listar_mis_expedientes(
+    estado: tauri::State<EstadoCliente>,
+    outbox: tauri::State<EstadoOutbox>,
+) -> Result<Vec<ExpedienteResumen>, String> {
+    let sujeto = {
+        let guard = estado.0.lock().unwrap();
+        let activa = guard.as_ref().ok_or("no hay sesión activa")?;
+        if !activa.sesion.esta_activa(ahora_ms()) {
+            return Err("la sesión expiró; vuelva a iniciar sesión".into());
+        }
+        activa.sesion.sujeto().to_string()
+    };
+
+    let base = outbox.base_gateway.clone();
+    let agente = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .build();
+
+    let token: TokenSesionCliente = agente
+        .post(&format!("{base}/identificacion"))
+        .send_json(serde_json::json!({ "identificador": sujeto }))
+        .map_err(|e| format!("no se pudo identificar ante el gateway: {e}"))?
+        .into_json()
+        .map_err(|e| format!("respuesta de sesión ilegible: {e}"))?;
+
+    let lista: Vec<ExpedienteResumen> = agente
+        .post(&format!("{base}/mis-expedientes"))
+        .send_json(serde_json::json!({ "sesion": token }))
+        .map_err(|e| format!("no se pudieron consultar los expedientes: {e}"))?
+        .into_json()
+        .map_err(|e| format!("respuesta de expedientes ilegible: {e}"))?;
+
+    Ok(lista)
+}
+
 /// SEC-03: acción crítica (firmar un fallo). Se rechaza si no hay sesión activa o
 /// si expiró; solo entonces se firma el documento con la clave del magistrado.
 /// Devuelve la firma en hex (primitiva de firma; la emisión real usa
@@ -447,6 +507,7 @@ pub fn run() {
             iniciar_sesion,
             cerrar_sesion,
             estado_sesion,
+            listar_mis_expedientes,
             firmar_fallo,
             emitir_fallo,
             previsualizar_saneamiento,

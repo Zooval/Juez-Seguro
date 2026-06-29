@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -9,6 +11,9 @@ import (
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/expedientes"
 )
+
+// errExpedienteDuplicado indica que ya existe una causa con ese identificador.
+var errExpedienteDuplicado = errors.New("gateway: expediente duplicado")
 
 // Adaptadores en memoria de los puertos del gateway. En producción se sustituyen
 // por el Padrón real, el KV de nonces de NATS (sección 5) y la auditoría, detrás
@@ -33,6 +38,12 @@ func (p *padronMemoria) registrar(identificador string) {
 		p.registrados = make(map[string]bool)
 	}
 	p.registrados[identificador] = true
+}
+
+// Registrar da de alta una identidad en el Padrón (provisioning de cuentas por el
+// administrador). Satisface el puerto AltaCuentas del servidor.
+func (p *padronMemoria) Registrar(identificador string) {
+	p.registrar(identificador)
 }
 
 // noncesMemoria implementa sesion.RegistroNonces (KV de un solo uso).
@@ -106,12 +117,28 @@ func (s sinkAuditoria) Alertar(evento, sujeto string) {
 	s.registro.Registrar(auditoria.Evento{Marca: time.Now(), Tipo: evento, Sujeto: sujeto})
 }
 
-// expedientesMemoria implementa AlmacenExpedientes (SEC-06). En producción se
-// sustituye por el Padrón de expedientes y el de habilitaciones de los jueces.
+// RegistrarCambioRol deja traza auditable de cada asignación/cambio de rol
+// (provisioning de cuentas, RF-01 criterio 3). Satisface acceso.AuditorRoles.
+func (s sinkAuditoria) RegistrarCambioRol(sujeto string, anterior, nuevo acceso.Rol) {
+	log.Printf("[evento] cambio_rol sujeto=%s %s->%s", sujeto, anterior, nuevo)
+	s.registro.Registrar(auditoria.Evento{
+		Marca:            time.Now(),
+		Tipo:             "cambio_rol",
+		Sujeto:           sujeto,
+		EstadoValidacion: string(nuevo),
+	})
+}
+
+// expedientesMemoria implementa AlmacenExpedientes y GestionExpedientes (SEC-06 +
+// ciclo del expediente). En producción se sustituye por el Padrón de expedientes
+// y el de habilitaciones de los jueces (PostgreSQL).
 type expedientesMemoria struct {
 	mu      sync.Mutex
 	exp     map[string]expedientes.Expediente
 	niveles map[string]expedientes.NivelAutorizacion
+	// jueces es el padrón de jueces habilitados con su nivel, usado para el sorteo
+	// de causas (solo jueces son candidatos a recibir asignación).
+	jueces map[string]expedientes.NivelAutorizacion
 }
 
 func (e *expedientesMemoria) Expediente(id string) (expedientes.Expediente, bool) {
@@ -143,4 +170,68 @@ func (e *expedientesMemoria) asignarNivel(sujeto string, nivel expedientes.Nivel
 		e.niveles = make(map[string]expedientes.NivelAutorizacion)
 	}
 	e.niveles[sujeto] = nivel
+}
+
+// Crear da de alta una causa ya asignada (la asignación por sorteo la hace el
+// handler antes de invocar este método). Satisface GestionExpedientes.
+func (e *expedientesMemoria) Crear(exp expedientes.Expediente) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.exp == nil {
+		e.exp = make(map[string]expedientes.Expediente)
+	}
+	if _, existe := e.exp[exp.ID]; existe {
+		return errExpedienteDuplicado
+	}
+	e.exp[exp.ID] = exp
+	return nil
+}
+
+// DeJuez devuelve las causas asignadas a un juez, en orden estable por ID.
+func (e *expedientesMemoria) DeJuez(sujeto string) []expedientes.Expediente {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var lista []expedientes.Expediente
+	for _, exp := range e.exp {
+		if exp.JuezAsignado == sujeto {
+			lista = append(lista, exp)
+		}
+	}
+	sort.Slice(lista, func(i, j int) bool { return lista[i].ID < lista[j].ID })
+	return lista
+}
+
+// JuecesElegibles devuelve los jueces cuyo nivel de habilitación alcanza el nivel
+// requerido por la causa (candidatos del sorteo), en orden estable.
+func (e *expedientesMemoria) JuecesElegibles(nivel expedientes.NivelAutorizacion) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var elegibles []string
+	for juez, hab := range e.jueces {
+		if hab >= nivel {
+			elegibles = append(elegibles, juez)
+		}
+	}
+	sort.Strings(elegibles)
+	return elegibles
+}
+
+// registrarJuez inscribe a un juez en el padrón de habilitaciones (para el sorteo
+// y el control de acceso SEC-06).
+func (e *expedientesMemoria) registrarJuez(sujeto string, nivel expedientes.NivelAutorizacion) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.jueces == nil {
+		e.jueces = make(map[string]expedientes.NivelAutorizacion)
+	}
+	if e.niveles == nil {
+		e.niveles = make(map[string]expedientes.NivelAutorizacion)
+	}
+	e.jueces[sujeto] = nivel
+	e.niveles[sujeto] = nivel
+}
+
+// RegistrarJuez es la versión exportada para el provisioning desde el servidor.
+func (e *expedientesMemoria) RegistrarJuez(sujeto string, nivel expedientes.NivelAutorizacion) {
+	e.registrarJuez(sujeto, nivel)
 }
