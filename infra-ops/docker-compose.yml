@@ -193,6 +193,32 @@ services:
         condition: service_healthy
     restart: on-failure
 
+  auditoria:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SERVICIO: ms-auditoria
+    image: juez-seguro/auditoria:dev
+    container_name: juez-auditoria
+    environment:
+      NATS_URL: tls://nats:4222
+      NATS_CA: /etc/juez/certs/ca.crt
+      NATS_CERT: /etc/juez/certs/client/client.crt
+      NATS_KEY: /etc/juez/certs/client/client.key
+      MS_AUDITORIA_DSN: "postgres://auditoria_app:${PG_AUDITORIA_APP_PASSWORD}@postgres-auditoria:5432/auditoria?sslmode=verify-full&sslrootcert=/etc/juez/certs/ca.crt&sslcert=/etc/juez/certs/client/client.crt&sslkey=/etc/juez/certs/client/client.key"
+    volumes:
+      - ./certs:/etc/juez/certs:ro
+    networks:
+      - nucleo
+      - almacenamiento
+    depends_on:
+      nats:
+        condition: service_healthy
+      postgres-auditoria:
+        condition: service_healthy
+    restart: on-failure
+
 volumes:
   nats-data:
   pg-fallos-data:

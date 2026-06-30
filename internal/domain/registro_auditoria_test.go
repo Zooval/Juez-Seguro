@@ -41,6 +41,30 @@ func TestRegistroAuditoriaValidar(t *testing.T) {
 	}
 }
 
+func TestPseudonimoDesdeClave(t *testing.T) {
+	clave := []byte{0x01, 0x02, 0x03, 0x04}
+
+	// Determinista: la misma clave produce siempre el mismo pseudónimo.
+	a := PseudonimoDesdeClave(clave)
+	b := PseudonimoDesdeClave(clave)
+	if a != b {
+		t.Fatalf("el pseudónimo no es determinista: %q != %q", a, b)
+	}
+
+	// Verificable y no vacío, con el prefijo esperado.
+	if a == "" {
+		t.Fatal("el pseudónimo no debe ser vacío")
+	}
+	if got, want := a[:9], "tribunal-"; got != want {
+		t.Fatalf("prefijo del pseudónimo = %q; se esperaba %q", got, want)
+	}
+
+	// No filtra la clave: claves distintas dan pseudónimos distintos.
+	if PseudonimoDesdeClave([]byte{0x09, 0x09}) == a {
+		t.Fatal("claves distintas no deberían colisionar en el pseudónimo")
+	}
+}
+
 func TestRegistroAuditoriaResultadoDesconocido(t *testing.T) {
 	r := RegistroAuditoria{
 		OcurridoEn:       time.Now(),

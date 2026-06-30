@@ -100,9 +100,14 @@ stages:
         steps:
           - script: |
               set -euo pipefail
-              rustup update --no-self-update stable
-              rustup default stable
-              rustup component add rustfmt
+              # La imagen del agente (infra-ops/agente/) ya trae stable + rustfmt.
+              # NO se hace `rustup update` (descarga por red): el agente self-hosted
+              # puede no tener red y eso rompía el paso (exit 1). Solo se selecciona
+              # el toolchain y se verifica que rustfmt esté disponible.
+              rustup default stable 2>/dev/null || true
+              rustup component add rustfmt 2>/dev/null || true
+              rustc --version
+              cargo fmt --version
             displayName: 'Toolchain Rust estable'
           - script: |
               set -euo pipefail

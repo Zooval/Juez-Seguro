@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -55,4 +57,19 @@ func (r RegistroAuditoria) Validar() error {
 		return fmt.Errorf("domain: resultado de validación desconocido: %q", r.Resultado)
 	}
 	return nil
+}
+
+// PseudonimoDesdeClave deriva la referencia pseudónima del emisor a partir de la
+// clave pública del tribunal: SHA-256 de la clave, truncado y en hexadecimal.
+//
+// Es DETERMINISTA y VERIFICABLE (cualquiera con la clave pública del grupo
+// recomputa el mismo pseudónimo) y NO contiene identidad real alguna (SEC-18:
+// «sin guardar identidades reales»). En el camino vivo actual el tribunal firma
+// con una única clave de grupo, por lo que el pseudónimo identifica al *tribunal*,
+// no al juez concreto. La referencia pseudónima por-emisor —verificable y
+// reversible solo por el quórum k-de-n— es alcance de SEC-19, que reutilizará el
+// `cifrado_identidad` del sobre y la ceremonia de umbral (SEC-15).
+func PseudonimoDesdeClave(clavePublica []byte) string {
+	suma := sha256.Sum256(clavePublica)
+	return "tribunal-" + hex.EncodeToString(suma[:8])
 }
