@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Juez Seguro — Consulta pública de sentencias</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <a class="saltar" href="#contenido">Saltar al contenido</a>
+
+    <header class="barra">
+      <div class="barra-marca">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v18M7 7h10M5 7l-2 6h4zM19 7l-2 6h4z" />
+        </svg>
+        <div>
+          <div class="marca-nombre">Juez Seguro</div>
+          <div class="marca-sub">Consulta pública de sentencias</div>
+        </div>
+      </div>
+      <span class="pie-marca">PLATAFORMA LYNX CORE</span>
+    </header>
+
+    <main id="contenido">
+      <!-- Búsqueda + resultados -->
+      <section id="vista-lista" aria-labelledby="h-lista">
+        <h1 class="titulo" id="h-lista">Consulta de sentencias</h1>
+        <p class="ayuda">Busque por número de causa o folio y verifique que la sentencia fue emitida por el tribunal. Las sentencias son anónimas: se prueba el origen sin revelar al juez.</p>
+        <div class="buscador">
+          <input id="entrada-busqueda" type="search" placeholder="N.º de causa o folio (p. ej. 2026-00042)" aria-label="Buscar sentencia" />
+          <button class="primario" id="btn-buscar" type="button">Buscar</button>
+        </div>
+        <p class="mensaje" id="msg-lista" role="status" aria-live="polite"></p>
+        <div id="resultados"></div>
+        <p class="vacio oculto" id="lista-vacia">No se encontraron sentencias.</p>
+      </section>
+
+      <!-- Detalle + verificación -->
+      <section id="vista-detalle" class="oculto" tabindex="-1" aria-labelledby="h-detalle">
+        <button class="btn-texto" id="btn-volver" type="button">‹ Volver a resultados</button>
+        <h1 class="titulo" id="h-detalle">Sentencia</h1>
+
+        <div class="verificacion" id="banner-verif" role="status" aria-live="polite">
+          <span class="v-icono" id="verif-icono" aria-hidden="true"></span>
+          <div>
+            <div class="v-titulo" id="verif-titulo">Verificando…</div>
+            <div class="v-sub" id="verif-sub"></div>
+          </div>
+        </div>
+
+        <div class="documento" id="doc-render"></div>
+
+        <dl class="meta">
+          <div><dt>Tribunal</dt><dd>Referencia pseudónima</dd></div>
+          <div><dt>Folio</dt><dd class="mono" id="meta-folio">—</dd></div>
+          <div><dt>Registrada</dt><dd id="meta-fecha">—</dd></div>
+          <div><dt>Posición en el ledger</dt><dd id="meta-posicion">—</dd></div>
+          <div><dt>Hash del documento</dt><dd class="mono" id="meta-hash">—</dd></div>
+          <div><dt>Integridad de la cadena</dt><dd id="meta-cadena">—</dd></div>
+        </dl>
+      </section>
+    </main>
+
+    <footer class="pie">PLATAFORMA LYNX CORE · JUEZ SEGURO · Consulta pública</footer>
+  </body>
+</html>
