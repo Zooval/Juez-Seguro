@@ -10,8 +10,8 @@ type RespuestaEmision = {
   detalle: string;
   metadatos_removidos: string[];
 };
-type VistaSaneamiento = { texto: string; removidos: string[] };
 type VistaProgramacion = { programado: boolean; detalle: string };
+type VistaSaneamiento = { texto: string; removidos: string[] };
 type ExpedienteResumen = {
   id: string;
   numero: string;
@@ -20,15 +20,8 @@ type ExpedienteResumen = {
   estado: string;
 };
 
-// SentenciaPenal: espejo de internal/contracts/sentencia_penal.go. Es el
-// documento que se firma y viaja como documento_cifrado del SobreFallo.
 type TipoPena = "privativa_libertad" | "multa" | "mixta";
-type Pena = {
-  tipo: TipoPena;
-  duracion_meses?: number;
-  multa_centavos?: number;
-  detalle?: string;
-};
+type Pena = { tipo: TipoPena; duracion_meses?: number; multa_centavos?: number };
 type SentenciaPenal = {
   numero_expediente: string;
   fecha: string;
@@ -39,9 +32,16 @@ type SentenciaPenal = {
   motivo_absolucion?: string;
 };
 
-// --- Utilidades de DOM -----------------------------------------------------
+// Dominio institucional permitido (validación de UX en el cliente). La AUTORIDAD
+// es el servidor: el gateway lo exige por variable de entorno DOMINIOS_PERMITIDOS.
+const DOMINIO_PERMITIDO = "epn.edu.ec";
+
+// --- Utilidades ------------------------------------------------------------
 
 const $ = (id: string) => document.getElementById(id);
+
+type Vista = "bandeja" | "asistente" | "cola";
+type Paso = "redactar" | "revisar" | "firmar" | "comprobante";
 
 let expedienteActual: ExpedienteResumen | null = null;
 
@@ -49,66 +49,37 @@ function mostrar(id: string, visible: boolean) {
   $(id)?.classList.toggle("oculto", !visible);
 }
 
-function mostrarResultado(texto: string, error = false) {
-  const el = $("resultado");
-  if (el) {
-    el.textContent = texto;
-    el.classList.toggle("error", error);
-  }
-}
-
-function mostrarOutbox(texto: string, error = false) {
-  const el = $("resultado-outbox");
-  if (el) {
-    el.textContent = texto;
-    el.classList.toggle("error", error);
-  }
-}
-
-// --- Sesión y estado -------------------------------------------------------
-
-async function refrescarEntropia() {
-  const el = $("pildora-entropia");
+function mensaje(id: string, texto: string, tipo: "ok" | "error" | "" = "") {
+  const el = $(id);
   if (!el) return;
-  try {
-    await invoke("verificar_entropia");
-    el.textContent = "entropía OK";
-    el.classList.remove("mala");
-  } catch {
-    el.textContent = "entropía insuficiente";
-    el.classList.add("mala");
-  }
+  el.textContent = texto;
+  el.className = "mensaje" + (tipo ? " " + tipo : "");
 }
 
-async function refrescarEstado() {
-  const estado = await invoke<VistaSesion>("estado_sesion");
-  mostrar("panel-login", !estado.activa);
-  mostrar("panel-bandeja", estado.activa);
-  mostrar("panel-outbox", estado.activa);
-  mostrar("pildora-sesion", estado.activa);
-  mostrar("btn-cerrar", estado.activa);
-  if (estado.activa) {
-    const s = $("pildora-sesion");
-    if (s) s.textContent = `sesión: ${estado.sujeto}`;
-    await cargarBandeja();
-  } else {
-    irABandeja(); // oculta el compositor
-    mostrar("panel-bandeja", false);
-    mostrar("panel-sentencia", false);
-  }
-  await refrescarPendientes();
+// --- Acceso ----------------------------------------------------------------
+
+function correoValido(correo: string): boolean {
+  return new RegExp(`^[^@\\s]+@${DOMINIO_PERMITIDO.replace(".", "\\.")}$`, "i").test(correo);
 }
 
-async function iniciarSesion() {
-  const sujeto = ($("entrada-sujeto") as HTMLInputElement)?.value.trim() ?? "";
-  if (!sujeto) {
-    mostrarResultado("Indique el identificador del magistrado.", true);
+async function iniciarSesion(ev?: Event) {
+  ev?.preventDefault();
+  const correo = ($("entrada-correo") as HTMLInputElement)?.value.trim().toLowerCase() ?? "";
+  const aviso = $("aviso-login");
+  if (!correoValido(correo)) {
+    if (aviso) {
+      aviso.textContent = `Use su cuenta institucional (@${DOMINIO_PERMITIDO}).`;
+      aviso.className = "nota error";
+    }
     return;
   }
   try {
-    await invoke<string>("iniciar_sesion", { sujeto });
+    await invoke<string>("iniciar_sesion", { sujeto: correo });
   } catch (e) {
-    mostrarResultado(`No se pudo iniciar sesión: ${e}`, true);
+    if (aviso) {
+      aviso.textContent = `No se pudo ingresar: ${e}`;
+      aviso.className = "nota error";
+    }
     return;
   }
   await refrescarEstado();
@@ -117,11 +88,42 @@ async function iniciarSesion() {
 async function cerrarSesion() {
   await invoke("cerrar_sesion");
   expedienteActual = null;
-  mostrarResultado("Sesión cerrada. La clave privada se purgó de memoria.");
   await refrescarEstado();
 }
 
-// --- Bandeja de expedientes (SEC-06) --------------------------------------
+async function refrescarEstado() {
+  const estado = await invoke<VistaSesion>("estado_sesion");
+  mostrar("vista-login", !estado.activa);
+  mostrar("workspace", estado.activa);
+  if (estado.activa) {
+    const u = $("txt-usuario");
+    if (u) u.textContent = estado.sujeto;
+    irAVista("bandeja");
+    await cargarBandeja();
+    await refrescarPendientes();
+  }
+}
+
+// --- Router de vistas ------------------------------------------------------
+
+function irAVista(vista: Vista) {
+  for (const v of ["bandeja", "asistente", "cola"] as Vista[]) {
+    mostrar(`vista-${v}`, v === vista);
+  }
+  marcarTab("tab-bandeja", vista === "bandeja" || vista === "asistente");
+  marcarTab("tab-cola", vista === "cola");
+  $(`vista-${vista}`)?.focus();
+}
+
+function marcarTab(id: string, activa: boolean) {
+  const tab = $(id);
+  if (!tab) return;
+  tab.classList.toggle("activa", activa);
+  if (activa) tab.setAttribute("aria-current", "page");
+  else tab.removeAttribute("aria-current");
+}
+
+// --- Bandeja ---------------------------------------------------------------
 
 async function cargarBandeja() {
   const lista = $("lista-expedientes");
@@ -134,58 +136,81 @@ async function cargarBandeja() {
       mostrar("bandeja-vacia", true);
       return;
     }
-    for (const exp of expedientes) {
-      lista.appendChild(filaExpediente(exp));
-    }
+    for (const exp of expedientes) lista.appendChild(filaExpediente(exp));
   } catch (e) {
-    const aviso = document.createElement("li");
-    aviso.className = "error";
+    const aviso = document.createElement("p");
+    aviso.className = "mensaje error";
     aviso.textContent = `No se pudieron cargar los expedientes: ${e}`;
     lista.appendChild(aviso);
   }
 }
 
-// filaExpediente construye el elemento de lista con createElement/textContent
-// (nunca innerHTML) para no inyectar contenido del caso como HTML (anti-XSS).
-function filaExpediente(exp: ExpedienteResumen): HTMLLIElement {
-  const li = document.createElement("li");
-  li.className = "expediente";
+function filaExpediente(exp: ExpedienteResumen): HTMLElement {
+  const fila = document.createElement("div");
+  fila.className = "fila-exp";
 
   const info = document.createElement("div");
-  info.className = "exp-info";
-  const titulo = document.createElement("strong");
-  titulo.textContent = `${exp.numero} · ${exp.tipo}`;
-  const sub = document.createElement("span");
+  const num = document.createElement("div");
+  num.className = "exp-num";
+  num.textContent = `${exp.numero} · ${exp.tipo}`;
+  const sub = document.createElement("div");
   sub.className = "exp-sub";
-  sub.textContent = `Procesado: ${exp.procesado || "—"} · ${exp.estado}`;
-  info.append(titulo, sub);
+  sub.textContent = `Procesado: ${exp.procesado || "—"}`;
+  info.append(num, sub);
 
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.textContent = "Dictar sentencia";
-  btn.addEventListener("click", () => abrirCompositor(exp));
+  const acc = document.createElement("div");
+  acc.className = "exp-acc";
+  const badge = document.createElement("span");
+  const resuelto = exp.estado === "resuelto";
+  badge.className = "badge " + (resuelto ? "res" : "pend");
+  badge.textContent = resuelto ? "Resuelto" : "Pendiente";
+  acc.appendChild(badge);
 
-  li.append(info, btn);
-  return li;
+  if (!resuelto) {
+    const btn = document.createElement("button");
+    btn.className = "primario";
+    btn.type = "button";
+    btn.textContent = "Dictar sentencia";
+    btn.setAttribute("aria-label", `Dictar sentencia del expediente ${exp.numero}`);
+    btn.addEventListener("click", () => abrirAsistente(exp));
+    acc.appendChild(btn);
+  }
+
+  fila.append(info, acc);
+  return fila;
 }
 
-// --- Compositor de la sentencia penal -------------------------------------
+// --- Asistente -------------------------------------------------------------
 
-function abrirCompositor(exp: ExpedienteResumen) {
+function abrirAsistente(exp: ExpedienteResumen) {
   expedienteActual = exp;
-  const num = $("sentencia-numero");
-  if (num) num.textContent = exp.numero;
-  const proc = $("sentencia-procesado");
-  if (proc) proc.textContent = exp.procesado || "—";
-  mostrarResultado("");
-  mostrar("panel-bandeja", false);
-  mostrar("panel-sentencia", true);
+  texto("red-numero", exp.numero);
+  texto("red-procesado", exp.procesado || "—");
+  mensaje("msg-redactar", "");
+  mensaje("msg-firmar", "");
+  cargarBorrador(exp.id);
   sincronizarVeredicto();
+  sincronizarTipoPena();
+  irAPaso("redactar");
+  irAVista("asistente");
 }
 
-function irABandeja() {
-  mostrar("panel-sentencia", false);
-  mostrar("panel-bandeja", true);
+function irAPaso(paso: Paso) {
+  for (const p of ["redactar", "revisar", "firmar", "comprobante"] as Paso[]) {
+    mostrar(`paso-${p}`, p === paso);
+  }
+  const indice: Record<Paso, number> = { redactar: 1, revisar: 2, firmar: 3, comprobante: 3 };
+  const n = indice[paso];
+  document.querySelectorAll<HTMLElement>(".paso-ind").forEach((el) => {
+    const i = Number(el.dataset.ind);
+    el.classList.toggle("on", i === n && paso !== "comprobante");
+    el.classList.toggle("hecho", i < n || paso === "comprobante");
+  });
+}
+
+function texto(id: string, valor: string) {
+  const el = $(id);
+  if (el) el.textContent = valor;
 }
 
 function veredictoSeleccionado(): "culpable" | "absuelto" {
@@ -193,49 +218,41 @@ function veredictoSeleccionado(): "culpable" | "absuelto" {
   return sel?.value === "absuelto" ? "absuelto" : "culpable";
 }
 
-// Muestra el bloque de pena o el de absolución según el veredicto.
 function sincronizarVeredicto() {
   const culpable = veredictoSeleccionado() === "culpable";
   mostrar("bloque-pena", culpable);
   mostrar("bloque-absolucion", !culpable);
 }
 
-// Muestra los campos de duración y/o multa según el tipo de pena.
 function sincronizarTipoPena() {
   const tipo = ($("entrada-tipo-pena") as HTMLSelectElement)?.value as TipoPena;
   mostrar("campo-duracion", tipo === "privativa_libertad" || tipo === "mixta");
   mostrar("campo-multa", tipo === "multa" || tipo === "mixta");
 }
 
-// Construye y valida la sentencia (validación espejo de SentenciaPenal.Validar
-// en Go). Devuelve la sentencia o lanza un Error con el motivo.
 function construirSentencia(): SentenciaPenal {
-  if (!expedienteActual) throw new Error("seleccione un expediente de la bandeja");
-
+  if (!expedienteActual) throw new Error("seleccione un expediente");
   const considerandos = ($("entrada-considerandos") as HTMLTextAreaElement)?.value.trim() ?? "";
   if (!considerandos) throw new Error("la sentencia debe incluir considerandos");
 
   const normas = (($("entrada-normas") as HTMLInputElement)?.value ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+    .split(",").map((s) => s.trim()).filter((s) => s.length > 0);
 
-  const sentencia: SentenciaPenal = {
+  const s: SentenciaPenal = {
     numero_expediente: expedienteActual.numero,
     fecha: new Date().toISOString(),
     veredicto: veredictoSeleccionado(),
     considerandos,
     normas_aplicadas: normas.length > 0 ? normas : undefined,
   };
-
-  if (sentencia.veredicto === "culpable") {
-    sentencia.pena = construirPena();
+  if (s.veredicto === "culpable") {
+    s.pena = construirPena();
   } else {
     const motivo = ($("entrada-motivo") as HTMLTextAreaElement)?.value.trim() ?? "";
     if (!motivo) throw new Error("una absolución debe indicar el motivo");
-    sentencia.motivo_absolucion = motivo;
+    s.motivo_absolucion = motivo;
   }
-  return sentencia;
+  return s;
 }
 
 function construirPena(): Pena {
@@ -243,96 +260,232 @@ function construirPena(): Pena {
   const meses = parseInt(($("entrada-duracion") as HTMLInputElement)?.value ?? "0", 10);
   const usd = parseFloat(($("entrada-multa") as HTMLInputElement)?.value ?? "0");
   const pena: Pena = { tipo };
-
   if (tipo === "privativa_libertad" || tipo === "mixta") {
-    if (!Number.isFinite(meses) || meses <= 0) {
-      throw new Error("la pena privativa de libertad requiere una duración en meses");
-    }
+    if (!Number.isFinite(meses) || meses <= 0) throw new Error("indique la duración en meses");
     pena.duracion_meses = meses;
   }
   if (tipo === "multa" || tipo === "mixta") {
-    if (!Number.isFinite(usd) || usd <= 0) {
-      throw new Error("la pena de multa requiere un monto");
-    }
+    if (!Number.isFinite(usd) || usd <= 0) throw new Error("indique el monto de la multa");
     pena.multa_centavos = Math.round(usd * 100);
   }
   return pena;
 }
 
-// SEC-27: vista previa del documento y de los metadatos que se eliminarán.
-async function revisarSentencia() {
-  let documento: string;
-  try {
-    documento = JSON.stringify(construirSentencia());
-  } catch (e) {
-    mostrarResultado(`No se puede revisar: ${(e as Error).message}`, true);
-    return;
+// Render de la sentencia como documento. Usa textContent en todo el contenido
+// del usuario (considerandos, motivo) para evitar inyección de HTML (anti-XSS).
+function renderDocumento(s: SentenciaPenal) {
+  const cont = $("doc-render");
+  if (!cont) return;
+  cont.replaceChildren();
+
+  const enc = document.createElement("div");
+  enc.className = "doc-encabezado";
+  const trib = document.createElement("div");
+  trib.className = "tribunal";
+  trib.textContent = "Tribunal de Garantías Penales";
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = `Sentencia · Expediente ${s.numero_expediente} · ${fechaLarga(s.fecha)}`;
+  enc.append(trib, meta);
+
+  const hVistos = document.createElement("h4");
+  hVistos.textContent = "Vistos";
+  const pVistos = document.createElement("p");
+  pVistos.textContent = s.considerandos;
+
+  const hResuelve = document.createElement("h4");
+  hResuelve.textContent = "Resuelve";
+  const pResuelve = document.createElement("p");
+  pResuelve.append("Declarar al procesado ");
+  const ver = document.createElement("span");
+  if (s.veredicto === "culpable") {
+    ver.className = "veredicto-culpable";
+    ver.textContent = "culpable";
+    pResuelve.append(ver, ` e imponer ${describirPena(s.pena!)}.`);
+  } else {
+    ver.className = "veredicto-absuelto";
+    ver.textContent = "absuelto";
+    pResuelve.append(ver, ". ");
+    pResuelve.append(s.motivo_absolucion ?? "");
   }
+  if (s.normas_aplicadas && s.normas_aplicadas.length > 0) {
+    pResuelve.append(` Normas aplicadas: ${s.normas_aplicadas.join(", ")}.`);
+  }
+
+  const firma = document.createElement("div");
+  firma.className = "doc-firma";
+  firma.textContent = "Suscrita por el Tribunal — firma de grupo (no identifica al magistrado).";
+
+  cont.append(enc, hVistos, pVistos, hResuelve, pResuelve, firma);
+}
+
+function describirPena(p: Pena): string {
+  const partes: string[] = [];
+  if (p.duracion_meses) partes.push(`pena privativa de libertad de ${p.duracion_meses} meses`);
+  if (p.multa_centavos) partes.push(`multa de USD ${(p.multa_centavos / 100).toFixed(2)}`);
+  return partes.join(" y ");
+}
+
+function resumenFallo(s: SentenciaPenal): string {
+  if (s.veredicto === "absuelto") return "absolutoria";
+  return `condenatoria · ${describirPena(s.pena!)}`;
+}
+
+function fechaLarga(iso: string): string {
   try {
-    const r = await invoke<VistaSaneamiento>("previsualizar_saneamiento", { documento });
-    const resumen =
-      r.removidos.length > 0
-        ? `Se eliminarán metadatos de: ${r.removidos.join(", ")}.`
-        : "No se detectaron metadatos a eliminar.";
-    mostrarResultado(`${resumen}\n\nDocumento a firmar:\n${r.texto}`);
-  } catch (e) {
-    mostrarResultado(`No se pudo revisar: ${e}`, true);
+    return new Date(iso).toLocaleString("es-EC", { dateStyle: "long", timeStyle: "short" });
+  } catch {
+    return iso;
   }
 }
 
-// SEC-15/27/29: firma de grupo umbral + saneamiento + encolado cifrado.
-async function emitirSentencia() {
-  let documento: string;
+// Paso 1 → 2. Sanea el texto que se firmará (SEC-27) y lo refleja en el
+// formulario, de modo que lo que el juez revisa sea idéntico a lo que firma.
+async function aRevisar() {
+  const ta = $("entrada-considerandos") as HTMLTextAreaElement | null;
+  const crudo = ta?.value.trim() ?? "";
+  if (crudo) {
+    try {
+      const san = await invoke<VistaSaneamiento>("previsualizar_saneamiento", { documento: crudo });
+      if (ta) ta.value = san.texto;
+      mensaje(
+        "msg-revisar",
+        san.removidos.length > 0 ? `Se ajustó el texto para quitar metadatos: ${san.removidos.join(", ")}.` : "",
+        san.removidos.length > 0 ? "ok" : ""
+      );
+    } catch {
+      mensaje("msg-revisar", "");
+    }
+  }
+  let s: SentenciaPenal;
   try {
-    documento = JSON.stringify(construirSentencia());
+    s = construirSentencia();
   } catch (e) {
-    mostrarResultado(`No se puede emitir: ${(e as Error).message}`, true);
+    mensaje("msg-redactar", (e as Error).message, "error");
+    irAPaso("redactar");
     return;
   }
+  renderDocumento(s);
+  irAPaso("revisar");
+}
+
+// Paso 2 → 3
+function aFirmar() {
+  let s: SentenciaPenal;
+  try {
+    s = construirSentencia();
+  } catch (e) {
+    mensaje("msg-redactar", (e as Error).message, "error");
+    irAPaso("redactar");
+    return;
+  }
+  texto("firmar-titulo", `Está por firmar una sentencia ${s.veredicto === "culpable" ? "condenatoria" : "absolutoria"}`);
+  texto(
+    "firmar-detalle",
+    `Expediente ${s.numero_expediente} · ${resumenFallo(s)}. Una vez firmada, queda registrada de forma permanente y no puede modificarse.`
+  );
+  irAPaso("firmar");
+}
+
+async function firmarYEmitir() {
+  let s: SentenciaPenal;
+  try {
+    s = construirSentencia();
+  } catch (e) {
+    mensaje("msg-firmar", (e as Error).message, "error");
+    return;
+  }
+  const documento = JSON.stringify(s);
   try {
     const r = await invoke<RespuestaEmision>("emitir_fallo", { documento });
-    const meta =
-      r.metadatos_removidos.length > 0
-        ? `\nMetadatos eliminados: ${r.metadatos_removidos.join(", ")}.`
-        : "\nSin metadatos a eliminar.";
-    mostrarResultado(
-      `Sentencia firmada y emitida.\nNonce: ${r.nonce}\nEncolada cifrada; transmisión diferida (jitter).${meta}\n${r.detalle}`
-    );
+    if (expedienteActual) localStorage.removeItem(claveBorrador(expedienteActual.id));
+    texto("rec-expediente", s.numero_expediente);
+    texto("rec-fecha", fechaLarga(new Date().toISOString()));
+    texto("rec-folio", r.nonce);
+    irAPaso("comprobante");
     sondearPendientes();
     await refrescarPendientes();
   } catch (e) {
-    mostrarResultado(`Acción impedida: ${e}`, true);
-    await refrescarEstado();
+    mensaje("msg-firmar", `No se pudo emitir: ${e}`, "error");
   }
 }
 
-// --- Cola local cifrada (SEC-29) ------------------------------------------
+// --- Borradores (locales) --------------------------------------------------
+
+function claveBorrador(id: string): string {
+  return `borrador:${id}`;
+}
+
+function guardarBorrador() {
+  if (!expedienteActual) return;
+  const datos = {
+    considerandos: ($("entrada-considerandos") as HTMLTextAreaElement)?.value ?? "",
+    veredicto: veredictoSeleccionado(),
+    tipo: ($("entrada-tipo-pena") as HTMLSelectElement)?.value ?? "",
+    duracion: ($("entrada-duracion") as HTMLInputElement)?.value ?? "",
+    multa: ($("entrada-multa") as HTMLInputElement)?.value ?? "",
+    motivo: ($("entrada-motivo") as HTMLTextAreaElement)?.value ?? "",
+    normas: ($("entrada-normas") as HTMLInputElement)?.value ?? "",
+  };
+  localStorage.setItem(claveBorrador(expedienteActual.id), JSON.stringify(datos));
+  const ind = $("estado-borrador");
+  if (ind) {
+    ind.textContent = "Borrador guardado";
+    setTimeout(() => { if (ind.textContent === "Borrador guardado") ind.textContent = ""; }, 2500);
+  }
+}
+
+function cargarBorrador(id: string) {
+  const crudo = localStorage.getItem(claveBorrador(id));
+  const set = (campo: string, v: string) => {
+    const el = $(campo) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+    if (el) el.value = v;
+  };
+  if (!crudo) {
+    set("entrada-considerandos", "");
+    set("entrada-motivo", "");
+    set("entrada-normas", "");
+    return;
+  }
+  try {
+    const d = JSON.parse(crudo);
+    set("entrada-considerandos", d.considerandos ?? "");
+    set("entrada-tipo-pena", d.tipo ?? "privativa_libertad");
+    set("entrada-duracion", d.duracion ?? "36");
+    set("entrada-multa", d.multa ?? "500");
+    set("entrada-motivo", d.motivo ?? "");
+    set("entrada-normas", d.normas ?? "");
+    const radio = document.querySelector<HTMLInputElement>(`input[name="veredicto"][value="${d.veredicto}"]`);
+    if (radio) radio.checked = true;
+  } catch {
+    /* borrador corrupto: se ignora */
+  }
+}
+
+// --- Cola de salida --------------------------------------------------------
 
 async function refrescarPendientes() {
+  let valor = "no disponible";
   try {
-    const n = await invoke<number>("pendientes_outbox");
-    const el = $("txt-pendientes");
-    if (el) el.textContent = String(n);
+    valor = String(await invoke<number>("pendientes_outbox"));
   } catch {
-    const el = $("txt-pendientes");
-    if (el) el.textContent = "no disponible";
+    valor = "no disponible";
   }
+  texto("txt-pendientes", valor);
+  texto("nav-pendientes", valor === "no disponible" ? "0" : valor);
 }
 
-// SEC-14: la transmisión es diferida (jitter); se reconsulta el contador.
 function sondearPendientes() {
-  for (const ms of [2000, 5000, 11000, 20000]) {
-    setTimeout(refrescarPendientes, ms);
-  }
+  for (const ms of [2000, 5000, 11000, 20000]) setTimeout(refrescarPendientes, ms);
 }
 
 async function sincronizarOutbox() {
   try {
     const r = await invoke<VistaProgramacion>("sincronizar_outbox");
-    mostrarOutbox(r.detalle);
+    mensaje("msg-cola", r.detalle, "ok");
     sondearPendientes();
   } catch (e) {
-    mostrarOutbox(`No se pudo sincronizar: ${e}`, true);
+    mensaje("msg-cola", `No se pudo enviar: ${e}`, "error");
   }
   await refrescarPendientes();
 }
@@ -340,12 +493,22 @@ async function sincronizarOutbox() {
 // --- Arranque --------------------------------------------------------------
 
 window.addEventListener("DOMContentLoaded", () => {
-  $("btn-iniciar")?.addEventListener("click", iniciarSesion);
+  $("form-login")?.addEventListener("submit", iniciarSesion);
   $("btn-cerrar")?.addEventListener("click", cerrarSesion);
-  $("btn-refrescar-bandeja")?.addEventListener("click", cargarBandeja);
-  $("btn-volver")?.addEventListener("click", irABandeja);
-  $("btn-revisar")?.addEventListener("click", revisarSentencia);
-  $("btn-emitir")?.addEventListener("click", emitirSentencia);
+
+  $("tab-bandeja")?.addEventListener("click", () => { irAVista("bandeja"); cargarBandeja(); });
+  $("tab-cola")?.addEventListener("click", () => { irAVista("cola"); refrescarPendientes(); });
+  $("btn-refrescar")?.addEventListener("click", cargarBandeja);
+
+  $("btn-cerrar-asistente")?.addEventListener("click", () => irAVista("bandeja"));
+  $("btn-a-revisar")?.addEventListener("click", aRevisar);
+  $("btn-volver-redactar")?.addEventListener("click", () => irAPaso("redactar"));
+  $("btn-a-firmar")?.addEventListener("click", aFirmar);
+  $("btn-volver-revisar")?.addEventListener("click", () => irAPaso("revisar"));
+  $("btn-firmar")?.addEventListener("click", firmarYEmitir);
+  $("btn-guardar-borrador")?.addEventListener("click", guardarBorrador);
+  $("btn-fin")?.addEventListener("click", () => { irAVista("bandeja"); cargarBandeja(); });
+
   $("btn-sincronizar")?.addEventListener("click", sincronizarOutbox);
 
   for (const radio of document.querySelectorAll('input[name="veredicto"]')) {
@@ -353,7 +516,5 @@ window.addEventListener("DOMContentLoaded", () => {
   }
   $("entrada-tipo-pena")?.addEventListener("change", sincronizarTipoPena);
 
-  refrescarEntropia();
   refrescarEstado();
-  sincronizarTipoPena();
 });

@@ -172,6 +172,31 @@ func TestMisExpedientesListaSoloLosDelJuez(t *testing.T) {
 	}
 }
 
+func TestIdentificacionRestringidaPorDominio(t *testing.T) {
+	srv, _, _ := gatewayGestion(t, sorteoFijo{})
+	srv.ConDominios([]string{"epn.edu.ec"})
+
+	// Cuenta fuera del dominio permitido: denegada (aunque estuviera registrada).
+	rec := peticion(t, srv, "/identificacion", peticionIdentificacion{Identificador: "juez.azul@tribunal"})
+	if rec.Code == http.StatusOK {
+		t.Fatalf("un dominio no permitido no debe identificar; dio %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDominioAceptadoSinRestriccionPermiteTodo(t *testing.T) {
+	srv, _, _ := gatewayGestion(t, sorteoFijo{})
+	if !srv.dominioAceptado("cualquiera@loquesea.com") {
+		t.Fatal("sin allowlist configurada, cualquier dominio debe aceptarse")
+	}
+	srv.ConDominios([]string{"epn.edu.ec"})
+	if srv.dominioAceptado("x@otra.com") {
+		t.Fatal("un dominio fuera de la allowlist debe rechazarse")
+	}
+	if !srv.dominioAceptado("m.andrade@EPN.EDU.EC") {
+		t.Fatal("la comparación de dominio debe ser insensible a mayúsculas")
+	}
+}
+
 func contiene(xs []string, x string) bool {
 	for _, v := range xs {
 		if v == x {

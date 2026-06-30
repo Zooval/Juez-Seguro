@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"juezseguro/core/internal/acceso"
@@ -48,7 +49,8 @@ func main() {
 		ConAuditoria(registro).
 		ConExpedientes(expedientesStore).
 		ConGestionExpedientes(expedientesStore).
-		ConProvisioning(padron, gestorRoles)
+		ConProvisioning(padron, gestorRoles).
+		ConDominios(dominiosPermitidos())
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -83,31 +85,30 @@ func main() {
 // para poder recorrer el flujo completo en tiempo real. En producción esto viene
 // del Padrón real y de la ceremonia de provisioning.
 func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria) {
+	// Cuentas institucionales (dominio @epn.edu.ec, coherente con la allowlist
+	// DOMINIOS_PERMITIDOS y con el login del cliente).
 	// Génesis: el Administrador raíz. A partir de él se provisiona el resto.
-	p.registrar("admin@tribunal")
-	r.AsignarRol("admin@tribunal", acceso.RolAdministrador)
+	p.registrar("admin@epn.edu.ec")
+	r.AsignarRol("admin@epn.edu.ec", acceso.RolAdministrador)
 
 	// Secretaría (asigna causas; no juzga).
-	p.registrar("secretario@tribunal")
-	r.AsignarRol("secretario@tribunal", acceso.RolSecretario)
+	p.registrar("secretario@epn.edu.ec")
+	r.AsignarRol("secretario@epn.edu.ec", acceso.RolSecretario)
 
 	// Jueces con distinto nivel de habilitación (candidatos del sorteo).
-	p.registrar("juez.azul@tribunal")
-	r.AsignarRol("juez.azul@tribunal", acceso.RolJuez)
-	e.registrarJuez("juez.azul@tribunal", expedientes.NivelReservado)
+	p.registrar("m.andrade@epn.edu.ec")
+	r.AsignarRol("m.andrade@epn.edu.ec", acceso.RolJuez)
+	e.registrarJuez("m.andrade@epn.edu.ec", expedientes.NivelReservado)
 
-	p.registrar("juez.rojo@tribunal")
-	r.AsignarRol("juez.rojo@tribunal", acceso.RolJuez)
-	e.registrarJuez("juez.rojo@tribunal", expedientes.NivelSecreto)
+	p.registrar("j.torres@epn.edu.ec")
+	r.AsignarRol("j.torres@epn.edu.ec", acceso.RolJuez)
+	e.registrarJuez("j.torres@epn.edu.ec", expedientes.NivelSecreto)
 
 	// Auditores (n=3): quórum para la revelación por umbral (SEC-15).
-	for _, a := range []string{"auditor.uno@tribunal", "auditor.dos@tribunal", "auditor.tres@tribunal"} {
+	for _, a := range []string{"auditor.uno@epn.edu.ec", "auditor.dos@epn.edu.ec", "auditor.tres@epn.edu.ec"} {
 		p.registrar(a)
 		r.AsignarRol(a, acceso.RolAuditor)
 	}
-	// Compatibilidad con material previo de pruebas.
-	p.registrar("auditor@tribunal")
-	r.AsignarRol("auditor@tribunal", acceso.RolAuditor)
 
 	// Causas de ejemplo ya asignadas (las nuevas se crean por sorteo vía API).
 	e.registrarExpediente(expedientes.Expediente{
@@ -116,7 +117,7 @@ func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria)
 		Tipo:           "penal",
 		Partes:         expedientes.Partes{Fiscalia: "Fiscalía General", Procesado: "N. N."},
 		Hechos:         "Presunto delito contra la propiedad.",
-		JuezAsignado:   "juez.azul@tribunal",
+		JuezAsignado:   "m.andrade@epn.edu.ec",
 		NivelRequerido: expedientes.NivelReservado,
 		Estado:         expedientes.EstadoPendiente,
 		CreadoEn:       time.Now(),
@@ -164,4 +165,21 @@ func envODefault(clave, porDefecto string) string {
 		return v
 	}
 	return porDefecto
+}
+
+// dominiosPermitidos lee la allowlist institucional de DOMINIOS_PERMITIDOS
+// (dominios de correo separados por coma, p. ej. "epn.edu.ec"). Vacío = sin
+// restricción (desarrollo).
+func dominiosPermitidos() []string {
+	v := os.Getenv("DOMINIOS_PERMITIDOS")
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	var ds []string
+	for _, d := range strings.Split(v, ",") {
+		if t := strings.TrimSpace(d); t != "" {
+			ds = append(ds, t)
+		}
+	}
+	return ds
 }
