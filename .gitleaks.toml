@@ -1,0 +1,23 @@
+# Configuración de Gitleaks para El Juez Seguro.
+# Extiende las reglas por defecto y declara una allowlist acotada de material
+# criptográfico PÚBLICO usado en pruebas (claves públicas del tribunal, firmas de
+# grupo y vectores de compatibilidad Rust↔Go). NO son secretos: una firma o una
+# clave pública pueden publicarse sin riesgo. Las claves PRIVADAS nunca se
+# versionan (se generan en memoria y se purgan, SEC-08/11).
+
+title = "Juez Seguro — Gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Vectores criptográficos públicos de prueba (claves públicas, firmas, hashes)."
+paths = [
+  '''internal/crypto/.*_vector_test\.go''',
+  '''internal/crypto/firma_grupo_test\.go''',
+  '''cmd/ms-validador/integracion_umbral_test\.go''',
+  '''cmd/ms-persistencia/.*_test\.go''',
+  # Lockfiles: contienen hashes de integridad (sha512/sha256), no secretos.
+  '''.*package-lock\.json''',
+  '''.*Cargo\.lock''',
+]

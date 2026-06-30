@@ -16,6 +16,10 @@ const (
 	AsuntoComodin = "fallos.>"
 
 	// Nombres durables de los consumidores (permiten retomar tras un reinicio).
+	// Cada consumidor durable sobre el mismo asunto recibe su propia copia: así
+	// persistencia y auditoría procesan `fallos.validados` de forma independiente
+	// (la auditoría no depende de que la persistencia haya terminado, ni viceversa).
 	DurableValidador    = "validador"
 	DurablePersistencia = "persistencia"
+	DurableAuditoria    = "auditoria"
 )
