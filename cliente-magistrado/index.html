@@ -74,6 +74,47 @@
           <p class="vacio oculto" id="bandeja-vacia">No tiene expedientes asignados pendientes.</p>
         </section>
 
+        <!-- Detalle del expediente (revisión de la causa) -->
+        <section id="vista-detalle" class="oculto" tabindex="-1" aria-labelledby="h-detalle">
+          <div class="cabecera-vista">
+            <h2 class="titulo-vista" id="h-detalle">Expediente <span id="det-numero">—</span></h2>
+            <button class="btn-texto" id="btn-volver-bandeja" type="button">‹ Volver a expedientes</button>
+          </div>
+          <p class="ayuda">Revise la causa antes de dictar sentencia.</p>
+
+          <div class="tarjeta">
+            <h3 class="seccion-det">Datos de la causa</h3>
+            <dl class="datos">
+              <div><dt>Delito imputado</dt><dd id="det-delito">—</dd></div>
+              <div><dt>Tipo de proceso</dt><dd id="det-tipo">—</dd></div>
+              <div><dt>Estado</dt><dd id="det-estado">—</dd></div>
+            </dl>
+
+            <h3 class="seccion-det">Partes procesales</h3>
+            <dl class="datos">
+              <div><dt>Fiscalía</dt><dd id="det-fiscalia">—</dd></div>
+              <div><dt>Procesado</dt><dd id="det-procesado">—</dd></div>
+              <div><dt>Defensa</dt><dd id="det-defensor">—</dd></div>
+              <div><dt>Ofendido</dt><dd id="det-victima">—</dd></div>
+            </dl>
+
+            <h3 class="seccion-det">Acusación fiscal</h3>
+            <p class="texto-det" id="det-acusacion">—</p>
+
+            <h3 class="seccion-det">Relación de los hechos</h3>
+            <p class="texto-det" id="det-hechos">—</p>
+
+            <h3 class="seccion-det">Elementos de convicción</h3>
+            <ul class="pruebas" id="det-pruebas"></ul>
+
+            <div class="acciones-paso">
+              <span></span>
+              <button class="primario" id="btn-dictar" type="button">Dictar sentencia →</button>
+            </div>
+          </div>
+          <p class="mensaje" id="msg-detalle" role="status" aria-live="polite"></p>
+        </section>
+
         <!-- Asistente de sentencia -->
         <section id="vista-asistente" class="oculto" tabindex="-1" aria-labelledby="h-asistente">
           <div class="cabecera-vista">

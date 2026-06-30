@@ -51,24 +51,30 @@ const (
 	EstadoResuelto EstadoExpediente = "resuelto"
 )
 
-// Partes identifica a los intervinientes de la causa penal. No incluye al juez:
-// el anonimato del emisor se preserva por diseño (la identidad del juez nunca se
-// embebe en el expediente público ni en la sentencia).
+// Partes identifica a los intervinientes de la causa penal (modelo COIP). No
+// incluye al juez: el anonimato del emisor se preserva por diseño (la identidad
+// del juez nunca se embebe en el expediente público ni en la sentencia).
 type Partes struct {
-	Fiscalia  string
-	Procesado string
+	Fiscalia  string // fiscal a cargo
+	Procesado string // persona procesada
+	Defensor  string // defensa (público o privado)
+	Victima   string // ofendido / víctima
 }
 
 // Expediente es una causa con su juez asignado y el nivel mínimo requerido para
-// visualizarla (SEC-06), más los metadatos del caso penal. Los campos de control
-// de acceso (JuezAsignado, NivelRequerido) son los que consume Autorizar; el
-// resto es contenido de la causa.
+// visualizarla (SEC-06), más el contenido de la causa penal que el juez debe
+// revisar antes de dictar sentencia. Los campos de control de acceso
+// (JuezAsignado, NivelRequerido) son los que consume Autorizar; el resto es
+// contenido de la causa.
 type Expediente struct {
 	ID             string
 	Numero         string // número de causa legible, p. ej. "2026-00042"
 	Tipo           string // tipo de proceso, p. ej. "penal"
+	Delito         string // tipo penal imputado (artículo COIP)
 	Partes         Partes
-	Hechos         string
+	Acusacion      string   // cargos / dictamen acusatorio de la Fiscalía
+	Hechos         string   // relación de los hechos
+	Pruebas        []string // elementos de convicción (pericias, testimonios, documentos)
 	JuezAsignado   string
 	NivelRequerido NivelAutorizacion
 	Estado         EstadoExpediente

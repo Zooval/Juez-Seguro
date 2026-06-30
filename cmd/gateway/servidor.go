@@ -213,7 +213,41 @@ func (s *Servidor) consultarExpediente(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusForbidden, "acceso denegado al expediente")
 		return
 	}
-	responderJSON(w, http.StatusOK, map[string]string{"id": exp.ID, "estado": "autorizado"})
+	responderJSON(w, http.StatusOK, detalleDe(exp))
+}
+
+// detalleExpediente es la vista que el juez revisa antes de dictar (modelo
+// COIP). No contiene identidad del juez (anonimato).
+type detalleExpediente struct {
+	ID        string   `json:"id"`
+	Numero    string   `json:"numero"`
+	Tipo      string   `json:"tipo"`
+	Delito    string   `json:"delito"`
+	Fiscalia  string   `json:"fiscalia"`
+	Procesado string   `json:"procesado"`
+	Defensor  string   `json:"defensor"`
+	Victima   string   `json:"victima"`
+	Acusacion string   `json:"acusacion"`
+	Hechos    string   `json:"hechos"`
+	Pruebas   []string `json:"pruebas"`
+	Estado    string   `json:"estado"`
+}
+
+func detalleDe(e expedientes.Expediente) detalleExpediente {
+	return detalleExpediente{
+		ID:        e.ID,
+		Numero:    e.Numero,
+		Tipo:      e.Tipo,
+		Delito:    e.Delito,
+		Fiscalia:  e.Partes.Fiscalia,
+		Procesado: e.Partes.Procesado,
+		Defensor:  e.Partes.Defensor,
+		Victima:   e.Partes.Victima,
+		Acusacion: e.Acusacion,
+		Hechos:    e.Hechos,
+		Pruebas:   e.Pruebas,
+		Estado:    string(e.Estado),
+	}
 }
 
 // conDepuracion aplica SEC-26: elimina de cada petición entrante los metadatos de

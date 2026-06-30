@@ -287,6 +287,63 @@ fn listar_mis_expedientes(
     Ok(lista)
 }
 
+/// Detalle de un expediente que el juez revisa antes de dictar (modelo COIP).
+/// Sin identidad del juez (anonimato).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ExpedienteDetalle {
+    id: String,
+    numero: String,
+    tipo: String,
+    delito: String,
+    fiscalia: String,
+    procesado: String,
+    defensor: String,
+    victima: String,
+    acusacion: String,
+    hechos: String,
+    pruebas: Vec<String>,
+    estado: String,
+}
+
+/// SEC-06: obtiene el detalle de un expediente asignado para que el juez revise
+/// los cargos, la acusación, las partes y las pruebas antes de dictar sentencia.
+/// El backend aplica el control de acceso (asignación y nivel).
+#[tauri::command]
+fn obtener_expediente(
+    id: String,
+    estado: tauri::State<EstadoCliente>,
+    outbox: tauri::State<EstadoOutbox>,
+) -> Result<ExpedienteDetalle, String> {
+    let sujeto = {
+        let guard = estado.0.lock().unwrap();
+        let activa = guard.as_ref().ok_or("no hay sesión activa")?;
+        if !activa.sesion.esta_activa(ahora_ms()) {
+            return Err("la sesión expiró; vuelva a iniciar sesión".into());
+        }
+        activa.sesion.sujeto().to_string()
+    };
+
+    let base = outbox.base_gateway.clone();
+    let agente = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .build();
+
+    let token: TokenSesionCliente = agente
+        .post(&format!("{base}/identificacion"))
+        .send_json(serde_json::json!({ "identificador": sujeto }))
+        .map_err(|e| format!("no se pudo identificar ante el gateway: {e}"))?
+        .into_json()
+        .map_err(|e| format!("respuesta de sesión ilegible: {e}"))?;
+
+    agente
+        .post(&format!("{base}/expediente"))
+        .send_json(serde_json::json!({ "sesion": token, "id": id }))
+        .map_err(|e| format!("no se pudo obtener el expediente: {e}"))?
+        .into_json()
+        .map_err(|e| format!("respuesta del expediente ilegible: {e}"))
+}
+
 /// SEC-03: acción crítica (firmar un fallo). Se rechaza si no hay sesión activa o
 /// si expiró; solo entonces se firma el documento con la clave del magistrado.
 /// Devuelve la firma en hex (primitiva de firma; la emisión real usa
@@ -508,6 +565,7 @@ pub fn run() {
             cerrar_sesion,
             estado_sesion,
             listar_mis_expedientes,
+            obtener_expediente,
             firmar_fallo,
             emitir_fallo,
             previsualizar_saneamiento,
