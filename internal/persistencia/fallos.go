@@ -41,6 +41,10 @@ type RepositorioFallos interface {
 	Guardar(ctx context.Context, f domain.Fallo) error
 	// ObtenerPorID devuelve la vista pública del fallo, o ErrFalloNoEncontrado.
 	ObtenerPorID(ctx context.Context, id string) (FalloAlmacenado, error)
+	// Listar devuelve las vistas públicas de los fallos más recientes (hasta
+	// `limite`), de la más reciente a la más antigua, para la consulta pública.
+	// Nunca incluye identidad del emisor (SEC-12).
+	Listar(ctx context.Context, limite int) ([]FalloAlmacenado, error)
 	// VerificarLedger recorre el ledger completo y comprueba la continuidad
 	// criptográfica de la cadena; devuelve ErrCadenaRota si fue alterado (SEC-24).
 	VerificarLedger(ctx context.Context) error
@@ -110,6 +114,21 @@ func (r *RepositorioMemoria) ObtenerPorID(_ context.Context, id string) (FalloAl
 		return FalloAlmacenado{}, ErrFalloNoEncontrado
 	}
 	return f, nil
+}
+
+// Listar devuelve los fallos más recientes (hasta `limite`), del más reciente al
+// más antiguo. Vista pública: sin identidad del emisor (SEC-12).
+func (r *RepositorioMemoria) Listar(_ context.Context, limite int) ([]FalloAlmacenado, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if limite <= 0 || limite > len(r.orden) {
+		limite = len(r.orden)
+	}
+	out := make([]FalloAlmacenado, 0, limite)
+	for i := len(r.orden) - 1; i >= 0 && len(out) < limite; i-- {
+		out = append(out, r.fallos[r.orden[i]])
+	}
+	return out, nil
 }
 
 // VerificarLedger recorre el ledger en orden y comprueba su continuidad

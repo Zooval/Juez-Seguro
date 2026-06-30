@@ -48,6 +48,54 @@ func hacerPeticion(t *testing.T, srv *Servidor, metodo, ruta string, cuerpo any)
 	return rec
 }
 
+func TestListarYClavePublica(t *testing.T) {
+	srv := nuevoServidorDePrueba(verificadorFalso{}) // firma válida
+
+	sent := contracts.SentenciaPenal{
+		NumeroExpediente: "2026-00042",
+		Fecha:            time.Now(),
+		Veredicto:        contracts.VeredictoCulpable,
+		Considerandos:    "Probada la responsabilidad.",
+		Pena:             &contracts.Pena{Tipo: contracts.PenaPrivativaLibertad, DuracionMeses: 36},
+	}
+	doc, err := sent.Serializar()
+	if err != nil {
+		t.Fatalf("serializando sentencia: %v", err)
+	}
+	sobre := sobreDePrueba()
+	sobre.DocumentoCifrado = doc
+	if rec := hacerPeticion(t, srv, http.MethodPost, "/fallos", sobre); rec.Code != http.StatusCreated {
+		t.Fatalf("almacenar: %d %s", rec.Code, rec.Body)
+	}
+
+	rec := hacerPeticion(t, srv, http.MethodGet, "/fallos", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("listar devolvió %d", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatal("falta cabecera CORS en el listado público")
+	}
+	var lista []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &lista); err != nil {
+		t.Fatalf("lista inválida: %v", err)
+	}
+	if len(lista) != 1 || lista[0]["expediente"] != "2026-00042" || lista[0]["veredicto"] != "culpable" {
+		t.Fatalf("listado público inesperado: %v", lista)
+	}
+
+	recK := hacerPeticion(t, srv, http.MethodGet, "/clave-tribunal", nil)
+	if recK.Code != http.StatusOK {
+		t.Fatalf("clave-tribunal devolvió %d", recK.Code)
+	}
+	var k map[string]string
+	if err := json.Unmarshal(recK.Body.Bytes(), &k); err != nil {
+		t.Fatalf("respuesta de clave inválida: %v", err)
+	}
+	if k["clave_publica"] == "" {
+		t.Fatal("la clave pública del tribunal no debe estar vacía")
+	}
+}
+
 func TestSalud(t *testing.T) {
 	srv := nuevoServidorDePrueba(verificadorFalso{})
 	rec := hacerPeticion(t, srv, http.MethodGet, "/salud", nil)

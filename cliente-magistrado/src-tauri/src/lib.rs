@@ -510,6 +510,48 @@ fn pendientes_outbox(outbox: tauri::State<EstadoOutbox>) -> Result<usize, String
         .map_err(|e| e.to_string())
 }
 
+/// Entrada de la bandeja de envío, en términos que el juez entiende: el número
+/// de causa, el folio y el estado de la entrega. No expone el sobre crudo.
+#[derive(serde::Serialize)]
+struct EntradaCola {
+    folio: String,
+    expediente: String,
+    estado: String,
+    intentos: u32,
+}
+
+/// SEC-29: lista las sentencias en la cola local con su detalle (folio, número de
+/// expediente y estado), para que el juez vea qué está pendiente de envío y no
+/// solo un conteo.
+#[tauri::command]
+fn listar_outbox(outbox: tauri::State<EstadoOutbox>) -> Result<Vec<EntradaCola>, String> {
+    let almacen = outbox.almacen()?;
+    let entradas = almacen.pendientes(10_000).map_err(|e| e.to_string())?;
+    Ok(entradas
+        .into_iter()
+        .map(|e| EntradaCola {
+            expediente: expediente_de_sobre(&e.sobre).unwrap_or_else(|| "—".to_string()),
+            folio: e.nonce,
+            estado: e.estado.como_texto().to_string(),
+            intentos: e.intentos,
+        })
+        .collect())
+}
+
+/// Extrae el número de expediente del sobre encolado: `SobreFallo` →
+/// `documento_cifrado` (base64) → `SentenciaPenal` → `numero_expediente`. Es
+/// mejor esfuerzo: si el sobre no se puede leer, devuelve None.
+fn expediente_de_sobre(sobre: &[u8]) -> Option<String> {
+    let sobre_json: serde_json::Value = serde_json::from_slice(sobre).ok()?;
+    let doc_b64 = sobre_json.get("documento_cifrado")?.as_str()?;
+    let doc = base64::engine::general_purpose::STANDARD.decode(doc_b64).ok()?;
+    let sentencia: serde_json::Value = serde_json::from_slice(&doc).ok()?;
+    sentencia
+        .get("numero_expediente")?
+        .as_str()
+        .map(|s| s.to_string())
+}
+
 /// Inicializa la cola local cifrada: resuelve la clave maestra de la bóveda del
 /// SO (o la crea la primera vez) y abre el almacén SQLCipher en el directorio de
 /// datos de la aplicación.
@@ -570,7 +612,8 @@ pub fn run() {
             emitir_fallo,
             previsualizar_saneamiento,
             sincronizar_outbox,
-            pendientes_outbox
+            pendientes_outbox,
+            listar_outbox
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
