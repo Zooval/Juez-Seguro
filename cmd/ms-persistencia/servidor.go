@@ -29,14 +29,72 @@ func NuevoServidor(repo persistencia.RepositorioFallos, verificador crypto.Verif
 	return &Servidor{repo: repo, verificador: verificador, claveTribunal: claveTribunal}
 }
 
-// Rutas registra los endpoints del servicio.
+// Rutas registra los endpoints del servicio. Los GET de consulta pública llevan
+// CORS abierto: exponen solo la vista pública (documento, prueba, hashes y clave
+// pública del tribunal), sin identidad (SEC-12), para que el portal de consulta
+// los lea desde el navegador.
 func (s *Servidor) Rutas() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /salud", s.salud)
 	mux.HandleFunc("POST /fallos", s.recibirFallo)
+	mux.HandleFunc("GET /fallos", s.listarFallos)
 	mux.HandleFunc("GET /fallos/{id}", s.consultarFallo)
+	mux.HandleFunc("GET /clave-tribunal", s.claveTribunalPublica)
 	mux.HandleFunc("GET /ledger/verificar", s.verificarLedger)
-	return mux
+	return conCORS(mux)
+}
+
+// conCORS habilita el consumo del portal de consulta (otro origen) sobre los GET
+// públicos. Solo se exponen datos públicos; no hay cookies ni credenciales.
+func conCORS(siguiente http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		siguiente.ServeHTTP(w, r)
+	})
+}
+
+// resumenFallo es la vista pública de listado: sin identidad del emisor (SEC-12).
+type resumenFallo struct {
+	ID            string `json:"id"`
+	Posicion      int64  `json:"posicion"`
+	Expediente    string `json:"expediente"`
+	Veredicto     string `json:"veredicto"`
+	MarcaTemporal string `json:"marca_temporal,omitempty"`
+}
+
+// listarFallos devuelve la lista pública de sentencias del ledger (más recientes
+// primero) para el portal de consulta. Extrae expediente y veredicto del
+// documento; nunca expone identidad.
+func (s *Servidor) listarFallos(w http.ResponseWriter, r *http.Request) {
+	lista, err := s.repo.Listar(r.Context(), 100)
+	if err != nil {
+		responderError(w, http.StatusInternalServerError, "error listando los fallos")
+		return
+	}
+	resumenes := make([]resumenFallo, 0, len(lista))
+	for _, fa := range lista {
+		res := resumenFallo{ID: fa.ID, Posicion: fa.Posicion}
+		if sentencia, err := contracts.DeserializarSentenciaPenal(fa.DocumentoCifrado); err == nil {
+			res.Expediente = sentencia.NumeroExpediente
+			res.Veredicto = string(sentencia.Veredicto)
+		}
+		if marca, err := persistencia.TimestampDeUUIDv7(fa.ID); err == nil {
+			res.MarcaTemporal = marca.UTC().Format(time.RFC3339Nano)
+		}
+		resumenes = append(resumenes, res)
+	}
+	responderJSON(w, http.StatusOK, resumenes)
+}
+
+// claveTribunalPublica expone la clave pública del tribunal (hex) para que el
+// portal verifique las firmas de grupo en el navegador. Es información pública.
+func (s *Servidor) claveTribunalPublica(w http.ResponseWriter, _ *http.Request) {
+	responderJSON(w, http.StatusOK, map[string]string{"clave_publica": hex.EncodeToString(s.claveTribunal)})
 }
 
 func (s *Servidor) salud(w http.ResponseWriter, _ *http.Request) {

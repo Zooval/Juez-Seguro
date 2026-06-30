@@ -104,6 +104,39 @@ func (r *RepositorioPostgres) ObtenerPorID(ctx context.Context, id string) (Fall
 	return fa, nil
 }
 
+// Listar devuelve los fallos más recientes (hasta `limite`), del más reciente al
+// más antiguo, para la consulta pública. Vista pública: sin identidad (SEC-12).
+func (r *RepositorioPostgres) Listar(ctx context.Context, limite int) ([]FalloAlmacenado, error) {
+	if limite <= 0 || limite > 500 {
+		limite = 100
+	}
+	filas, err := r.pool.Query(ctx,
+		`SELECT id, documento_cifrado, prueba_firma_grupo, hash_documento, posicion, hash_anterior, hash_bloque, creado_en
+		 FROM fallos.fallos WHERE posicion IS NOT NULL ORDER BY posicion DESC LIMIT $1`,
+		limite)
+	if err != nil {
+		return nil, fmt.Errorf("persistencia: listando fallos: %w", err)
+	}
+	defer filas.Close()
+
+	var out []FalloAlmacenado
+	for filas.Next() {
+		var fa FalloAlmacenado
+		var hashDoc, hashAnt, hashBlo []byte
+		if err := filas.Scan(&fa.ID, &fa.DocumentoCifrado, &fa.PruebaFirmaGrupo, &hashDoc, &fa.Posicion, &hashAnt, &hashBlo, &fa.CreadoEn); err != nil {
+			return nil, fmt.Errorf("persistencia: leyendo fallo: %w", err)
+		}
+		copy(fa.HashDocumento[:], hashDoc)
+		copy(fa.HashAnterior[:], hashAnt)
+		copy(fa.HashBloque[:], hashBlo)
+		out = append(out, fa)
+	}
+	if err := filas.Err(); err != nil {
+		return nil, fmt.Errorf("persistencia: recorriendo fallos: %w", err)
+	}
+	return out, nil
+}
+
 // VerificarLedger recorre todo el ledger en orden de posición y comprueba su
 // continuidad criptográfica (SEC-24). Devuelve ErrCadenaRota si algún bloque
 // histórico fue alterado.

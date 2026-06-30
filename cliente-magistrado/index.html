@@ -238,13 +238,15 @@
 
         <!-- Cola de salida -->
         <section id="vista-cola" class="oculto" tabindex="-1" aria-labelledby="h-cola">
-          <h2 class="titulo-vista" id="h-cola">Cola de salida</h2>
-          <p class="ayuda">Las sentencias se guardan cifradas en este equipo y se envían cuando hay conexión. Si falla, quedan en cola y se reintentan sin volver a firmarse.</p>
-          <div class="tarjeta">
-            <p style="margin:0 0 0.8rem">Pendientes de envío: <strong id="txt-pendientes" aria-live="polite">—</strong></p>
+          <div class="cabecera-vista">
+            <h2 class="titulo-vista" id="h-cola">Cola de salida</h2>
             <button class="secundario" id="btn-sincronizar" type="button">Enviar ahora</button>
-            <p class="mensaje" id="msg-cola" role="status" aria-live="polite"></p>
           </div>
+          <p class="ayuda">Las sentencias se guardan cifradas en este equipo y se envían cuando hay conexión. Si falla, quedan en cola y se reintentan sin volver a firmarse.</p>
+          <p style="margin:0 0 0.8rem">Pendientes de envío: <strong id="txt-pendientes" aria-live="polite">—</strong></p>
+          <div id="lista-cola"></div>
+          <p class="vacio oculto" id="cola-vacia">No hay sentencias en cola. Todo está enviado.</p>
+          <p class="mensaje" id="msg-cola" role="status" aria-live="polite"></p>
         </section>
       </main>
 

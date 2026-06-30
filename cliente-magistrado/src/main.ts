@@ -12,6 +12,7 @@ type RespuestaEmision = {
 };
 type VistaProgramacion = { programado: boolean; detalle: string };
 type VistaSaneamiento = { texto: string; removidos: string[] };
+type EntradaCola = { folio: string; expediente: string; estado: string; intentos: number };
 type ExpedienteResumen = {
   id: string;
   numero: string;
@@ -537,6 +538,46 @@ function sondearPendientes() {
   for (const ms of [2000, 5000, 11000, 20000]) setTimeout(refrescarPendientes, ms);
 }
 
+// Lista detallada de la cola: cada sentencia pendiente con su causa, folio y estado.
+async function cargarCola() {
+  await refrescarPendientes();
+  const lista = $("lista-cola");
+  if (!lista) return;
+  lista.replaceChildren();
+  mostrar("cola-vacia", false);
+  let entradas: EntradaCola[] = [];
+  try {
+    entradas = await invoke<EntradaCola[]>("listar_outbox");
+  } catch (e) {
+    mensaje("msg-cola", `No se pudo leer la cola: ${e}`, "error");
+    return;
+  }
+  if (entradas.length === 0) {
+    mostrar("cola-vacia", true);
+    return;
+  }
+  for (const e of entradas) lista.appendChild(filaCola(e));
+}
+
+function filaCola(e: EntradaCola): HTMLElement {
+  const fila = document.createElement("div");
+  fila.className = "fila-exp";
+  const info = document.createElement("div");
+  const num = document.createElement("div");
+  num.className = "exp-num";
+  num.textContent = e.expediente !== "—" ? `Causa ${e.expediente}` : "Sentencia";
+  const sub = document.createElement("div");
+  sub.className = "exp-sub";
+  const folioCorto = e.folio.length > 8 ? `${e.folio.slice(0, 8)}…` : e.folio;
+  sub.textContent = `Folio ${folioCorto} · ${e.intentos} intento(s)`;
+  info.append(num, sub);
+  const badge = document.createElement("span");
+  badge.className = "badge " + (e.estado === "rechazado" ? "" : "pend");
+  badge.textContent = e.estado === "rechazado" ? "Rechazada" : "En cola";
+  fila.append(info, badge);
+  return fila;
+}
+
 async function sincronizarOutbox() {
   try {
     const r = await invoke<VistaProgramacion>("sincronizar_outbox");
@@ -545,7 +586,7 @@ async function sincronizarOutbox() {
   } catch (e) {
     mensaje("msg-cola", `No se pudo enviar: ${e}`, "error");
   }
-  await refrescarPendientes();
+  await cargarCola();
 }
 
 // --- Arranque --------------------------------------------------------------
@@ -555,7 +596,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-cerrar")?.addEventListener("click", cerrarSesion);
 
   $("tab-bandeja")?.addEventListener("click", () => { irAVista("bandeja"); cargarBandeja(); });
-  $("tab-cola")?.addEventListener("click", () => { irAVista("cola"); refrescarPendientes(); });
+  $("tab-cola")?.addEventListener("click", () => { irAVista("cola"); cargarCola(); });
   $("btn-refrescar")?.addEventListener("click", cargarBandeja);
 
   $("btn-volver-bandeja")?.addEventListener("click", () => irAVista("bandeja"));
