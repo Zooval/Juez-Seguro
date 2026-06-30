@@ -362,6 +362,27 @@ fieldset.bloque legend { font-size: 0.82rem; color: var(--tinta-2); padding: 0 0
 .acciones-der { display: flex; gap: 0.6rem; }
 .guardado { font-size: 0.8rem; color: var(--ok); }
 
+/* ---------- Detalle del expediente ---------- */
+.seccion-det { font-size: 0.95rem; margin: 1.15rem 0 0.45rem; }
+.seccion-det:first-child { margin-top: 0; }
+.datos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2rem 1.5rem;
+  margin: 0 0 0.3rem;
+}
+.datos > div { display: flex; flex-direction: column; padding: 0.2rem 0; }
+.datos dt {
+  font-size: 0.74rem;
+  color: var(--tinta-3);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.datos dd { margin: 0; font-size: 0.92rem; }
+.texto-det { font-size: 0.92rem; margin: 0 0 0.3rem; line-height: 1.65; }
+.pruebas { margin: 0; padding-left: 1.2rem; }
+.pruebas li { font-size: 0.9rem; margin: 0.2rem 0; }
+
 /* ---------- Sentencia como documento ---------- */
 .documento {
   font-family: Georgia, "Times New Roman", serif;

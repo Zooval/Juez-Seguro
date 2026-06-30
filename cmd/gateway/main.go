@@ -112,11 +112,24 @@ func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria)
 
 	// Causas de ejemplo ya asignadas (las nuevas se crean por sorteo vía API).
 	e.registrarExpediente(expedientes.Expediente{
-		ID:             "EXP-042",
-		Numero:         "2026-00042",
-		Tipo:           "penal",
-		Partes:         expedientes.Partes{Fiscalia: "Fiscalía General", Procesado: "N. N."},
-		Hechos:         "Presunto delito contra la propiedad.",
+		ID:     "EXP-042",
+		Numero: "2026-00042",
+		Tipo:   "penal",
+		Delito: "Robo (COIP art. 189)",
+		Partes: expedientes.Partes{
+			Fiscalia:  "Ab. R. Salazar, Fiscalía Provincial",
+			Procesado: "J. P. (cédula reservada)",
+			Defensor:  "Defensoría Pública",
+			Victima:   "M. C.",
+		},
+		Acusacion: "La Fiscalía acusa al procesado como autor del delito de robo con fuerza, solicitando pena privativa de libertad conforme al COIP art. 189.",
+		Hechos:    "El 14 de junio de 2026, en horas de la noche, el procesado habría sustraído bienes mediante fuerza en el domicilio de la víctima.",
+		Pruebas: []string{
+			"Parte policial de aprehensión",
+			"Reconocimiento del lugar de los hechos",
+			"Testimonio de la víctima",
+			"Pericia de avalúo de los bienes",
+		},
 		JuezAsignado:   "m.andrade@epn.edu.ec",
 		NivelRequerido: expedientes.NivelReservado,
 		Estado:         expedientes.EstadoPendiente,

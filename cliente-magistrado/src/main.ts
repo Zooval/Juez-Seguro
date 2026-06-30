@@ -19,6 +19,20 @@ type ExpedienteResumen = {
   procesado: string;
   estado: string;
 };
+type ExpedienteDetalle = {
+  id: string;
+  numero: string;
+  tipo: string;
+  delito: string;
+  fiscalia: string;
+  procesado: string;
+  defensor: string;
+  victima: string;
+  acusacion: string;
+  hechos: string;
+  pruebas: string[];
+  estado: string;
+};
 
 type TipoPena = "privativa_libertad" | "multa" | "mixta";
 type Pena = { tipo: TipoPena; duracion_meses?: number; multa_centavos?: number };
@@ -40,7 +54,7 @@ const DOMINIO_PERMITIDO = "epn.edu.ec";
 
 const $ = (id: string) => document.getElementById(id);
 
-type Vista = "bandeja" | "asistente" | "cola";
+type Vista = "bandeja" | "detalle" | "asistente" | "cola";
 type Paso = "redactar" | "revisar" | "firmar" | "comprobante";
 
 let expedienteActual: ExpedienteResumen | null = null;
@@ -107,10 +121,10 @@ async function refrescarEstado() {
 // --- Router de vistas ------------------------------------------------------
 
 function irAVista(vista: Vista) {
-  for (const v of ["bandeja", "asistente", "cola"] as Vista[]) {
+  for (const v of ["bandeja", "detalle", "asistente", "cola"] as Vista[]) {
     mostrar(`vista-${v}`, v === vista);
   }
-  marcarTab("tab-bandeja", vista === "bandeja" || vista === "asistente");
+  marcarTab("tab-bandeja", vista === "bandeja" || vista === "detalle" || vista === "asistente");
   marcarTab("tab-cola", vista === "cola");
   $(`vista-${vista}`)?.focus();
 }
@@ -170,14 +184,58 @@ function filaExpediente(exp: ExpedienteResumen): HTMLElement {
     const btn = document.createElement("button");
     btn.className = "primario";
     btn.type = "button";
-    btn.textContent = "Dictar sentencia";
-    btn.setAttribute("aria-label", `Dictar sentencia del expediente ${exp.numero}`);
-    btn.addEventListener("click", () => abrirAsistente(exp));
+    btn.textContent = "Abrir expediente";
+    btn.setAttribute("aria-label", `Abrir el expediente ${exp.numero}`);
+    btn.addEventListener("click", () => abrirDetalle(exp));
     acc.appendChild(btn);
   }
 
   fila.append(info, acc);
   return fila;
+}
+
+// --- Detalle del expediente (revisión de la causa, SEC-06) -----------------
+
+async function abrirDetalle(exp: ExpedienteResumen) {
+  expedienteActual = exp;
+  irAVista("detalle");
+  texto("det-numero", exp.numero);
+  mensaje("msg-detalle", "");
+  try {
+    const d = await invoke<ExpedienteDetalle>("obtener_expediente", { id: exp.id });
+    renderDetalle(d);
+  } catch (e) {
+    mensaje("msg-detalle", `No se pudo cargar el expediente: ${e}`, "error");
+  }
+}
+
+// renderDetalle vuelca el detalle con textContent (anti-XSS) en cada campo.
+function renderDetalle(d: ExpedienteDetalle) {
+  texto("det-numero", d.numero);
+  texto("det-delito", d.delito || "—");
+  texto("det-tipo", d.tipo || "—");
+  texto("det-estado", d.estado === "resuelto" ? "Resuelto" : "Pendiente");
+  texto("det-fiscalia", d.fiscalia || "—");
+  texto("det-procesado", d.procesado || "—");
+  texto("det-defensor", d.defensor || "—");
+  texto("det-victima", d.victima || "—");
+  texto("det-acusacion", d.acusacion || "—");
+  texto("det-hechos", d.hechos || "—");
+  const ul = $("det-pruebas");
+  if (ul) {
+    ul.replaceChildren();
+    if (d.pruebas && d.pruebas.length > 0) {
+      for (const p of d.pruebas) {
+        const li = document.createElement("li");
+        li.textContent = p;
+        ul.appendChild(li);
+      }
+    } else {
+      const li = document.createElement("li");
+      li.textContent = "Sin elementos registrados.";
+      ul.appendChild(li);
+    }
+  }
 }
 
 // --- Asistente -------------------------------------------------------------
@@ -500,7 +558,10 @@ window.addEventListener("DOMContentLoaded", () => {
   $("tab-cola")?.addEventListener("click", () => { irAVista("cola"); refrescarPendientes(); });
   $("btn-refrescar")?.addEventListener("click", cargarBandeja);
 
-  $("btn-cerrar-asistente")?.addEventListener("click", () => irAVista("bandeja"));
+  $("btn-volver-bandeja")?.addEventListener("click", () => irAVista("bandeja"));
+  $("btn-dictar")?.addEventListener("click", () => { if (expedienteActual) abrirAsistente(expedienteActual); });
+
+  $("btn-cerrar-asistente")?.addEventListener("click", () => irAVista("detalle"));
   $("btn-a-revisar")?.addEventListener("click", aRevisar);
   $("btn-volver-redactar")?.addEventListener("click", () => irAPaso("redactar"));
   $("btn-a-firmar")?.addEventListener("click", aFirmar);
