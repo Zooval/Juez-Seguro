@@ -544,7 +544,9 @@ fn listar_outbox(outbox: tauri::State<EstadoOutbox>) -> Result<Vec<EntradaCola>,
 fn expediente_de_sobre(sobre: &[u8]) -> Option<String> {
     let sobre_json: serde_json::Value = serde_json::from_slice(sobre).ok()?;
     let doc_b64 = sobre_json.get("documento_cifrado")?.as_str()?;
-    let doc = base64::engine::general_purpose::STANDARD.decode(doc_b64).ok()?;
+    let doc = base64::engine::general_purpose::STANDARD
+        .decode(doc_b64)
+        .ok()?;
     let sentencia: serde_json::Value = serde_json::from_slice(&doc).ok()?;
     sentencia
         .get("numero_expediente")?

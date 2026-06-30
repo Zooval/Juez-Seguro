@@ -36,9 +36,18 @@ stages:
             fetchDepth: "0"
           - script: |
               set -euo pipefail
-              curl -sSfL -o gitleaks.tar.gz \
-                "https://github.com/gitleaks/gitleaks/releases/download/v$(GITLEAKS_VERSION)/gitleaks_$(GITLEAKS_VERSION)_linux_x64.tar.gz"
-              tar -xzf gitleaks.tar.gz gitleaks
+              # Si el agente ya trae gitleaks (recomendado: pre-instalado en la
+              # imagen infra-ops/agente/), se usa y se evita la descarga.
+              if command -v gitleaks >/dev/null 2>&1; then
+                cp "$(command -v gitleaks)" ./gitleaks
+              else
+                # Descarga con reintentos: tolera fallos transitorios de red/DNS
+                # del agente self-hosted (curl exit 6 = host no resuelto).
+                curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 15 \
+                  -o gitleaks.tar.gz \
+                  "https://github.com/gitleaks/gitleaks/releases/download/v$(GITLEAKS_VERSION)/gitleaks_$(GITLEAKS_VERSION)_linux_x64.tar.gz"
+                tar -xzf gitleaks.tar.gz gitleaks
+              fi
               ./gitleaks detect \
                 --source . \
                 --no-banner \
