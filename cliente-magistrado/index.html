@@ -4,138 +4,210 @@
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>El Juez Seguro — Cliente del Magistrado</title>
+    <title>Juez Seguro — Cliente del Magistrado</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
 
   <body>
-    <main class="app">
-      <header class="cabecera">
-        <div>
-          <h1>El Juez Seguro</h1>
-          <span class="subtitulo">Cliente del Magistrado</span>
+    <a class="saltar" href="#contenido">Saltar al contenido</a>
+
+    <!-- ===================== ACCESO ===================== -->
+    <section class="login" id="vista-login">
+      <div class="login-panel">
+        <div class="marca-login" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#5aa0f0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18M7 7h10M5 7l-2 6h4zM19 7l-2 6h4z" />
+            <path d="M3 13a2 2 0 0 0 4 0M17 13a2 2 0 0 0 4 0" />
+          </svg>
         </div>
-        <div class="estado-barra" id="estado-barra">
-          <span class="pildora" id="pildora-entropia" title="Salud del generador de aleatoriedad (SEC-09)">entropía —</span>
-          <span class="pildora oculto" id="pildora-sesion"></span>
-          <button id="btn-cerrar" type="button" class="secundario oculto">Cerrar sesión</button>
+        <h1>Juez Seguro</h1>
+        <p class="sub">Acceso para magistrados</p>
+
+        <form id="form-login" novalidate>
+          <label for="entrada-correo">Cuenta institucional</label>
+          <div class="campo-navy">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" />
+            </svg>
+            <input id="entrada-correo" type="email" inputmode="email" autocomplete="username"
+                   placeholder="nombre@epn.edu.ec" aria-describedby="aviso-login" />
+          </div>
+          <button class="btn-acceso" type="submit">Ingresar</button>
+        </form>
+
+        <p class="nota" id="aviso-login" role="status" aria-live="polite">
+          Conexión segura. Su firma no sale de este equipo.
+        </p>
+        <p class="pie-marca">PLATAFORMA LYNX CORE</p>
+      </div>
+    </section>
+
+    <!-- ===================== ESPACIO DE TRABAJO ===================== -->
+    <div id="workspace" class="oculto">
+      <header class="barra">
+        <div class="barra-marca">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v18M7 7h10M5 7l-2 6h4zM19 7l-2 6h4z" />
+          </svg>
+          <span>Juez Seguro</span>
+        </div>
+        <nav class="nav-vistas" aria-label="Secciones">
+          <button id="tab-bandeja" type="button" class="activa" aria-current="page">Expedientes</button>
+          <button id="tab-cola" type="button">Cola de salida<span class="contador" id="nav-pendientes" aria-hidden="true">0</span></button>
+        </nav>
+        <div class="barra-usuario">
+          <span class="rol-chip">Magistrado</span>
+          <span class="nombre" id="txt-usuario"></span>
+          <button class="btn-texto" id="btn-cerrar" type="button">Cerrar sesión</button>
         </div>
       </header>
 
-      <!-- Pantalla 1: Acceso / desbloqueo -->
-      <section class="tarjeta" id="panel-login">
-        <h2>Acceso</h2>
-        <p class="ayuda">
-          Inicie sesión para redactar y firmar sentencias. La clave privada se genera
-          y permanece <strong>localmente</strong>; nunca sale de este equipo (SEC-08/11).
-        </p>
-        <div class="campo">
-          <label for="entrada-sujeto">Identificador del magistrado</label>
-          <input id="entrada-sujeto" placeholder="p. ej. juez.azul@tribunal" autocomplete="off" />
-        </div>
-        <div class="fila">
-          <button id="btn-iniciar" type="button">Iniciar sesión</button>
-        </div>
-      </section>
-
-      <!-- Pantalla 2: Bandeja de expedientes asignados -->
-      <section class="tarjeta oculto" id="panel-bandeja">
-        <div class="cabecera-tarjeta">
-          <h2>Expedientes asignados</h2>
-          <button id="btn-refrescar-bandeja" type="button" class="secundario pequeno">Actualizar</button>
-        </div>
-        <p class="ayuda">Solo se muestran las causas asignadas a usted y a su nivel de habilitación (SEC-06).</p>
-        <ul class="lista-expedientes" id="lista-expedientes"></ul>
-        <p class="vacio oculto" id="bandeja-vacia">No tiene expedientes asignados pendientes.</p>
-      </section>
-
-      <!-- Pantalla 3-4: Composición de la sentencia penal -->
-      <section class="tarjeta oculto" id="panel-sentencia">
-        <div class="cabecera-tarjeta">
-          <h2>Dictar sentencia</h2>
-          <button id="btn-volver" type="button" class="secundario pequeno">‹ Volver a la bandeja</button>
-        </div>
-
-        <div class="encabezado-sentencia">
-          <p><span class="etiqueta">Expediente</span> <strong id="sentencia-numero">—</strong></p>
-          <p><span class="etiqueta">Procesado</span> <span id="sentencia-procesado">—</span></p>
-          <p class="nota-anonimato">El encabezado se atribuye al <strong>Tribunal</strong>; su identidad no consta en la sentencia publicada (anonimato, SEC-13/16).</p>
-        </div>
-
-        <div class="campo">
-          <label for="entrada-considerandos">Considerandos (hechos probados y fundamentos de derecho)</label>
-          <textarea id="entrada-considerandos" rows="5" placeholder="Probada la materialidad y la responsabilidad..."></textarea>
-        </div>
-
-        <div class="campo">
-          <label>Veredicto</label>
-          <div class="opciones">
-            <label class="radio"><input type="radio" name="veredicto" value="culpable" checked /> Culpable</label>
-            <label class="radio"><input type="radio" name="veredicto" value="absuelto" /> Absuelto</label>
+      <main id="contenido">
+        <!-- Bandeja -->
+        <section id="vista-bandeja" tabindex="-1" aria-labelledby="h-bandeja">
+          <div class="cabecera-vista">
+            <h2 class="titulo-vista" id="h-bandeja">Expedientes asignados</h2>
+            <button class="secundario" id="btn-refrescar" type="button">Actualizar</button>
           </div>
-        </div>
+          <p class="ayuda">Causas a su cargo, según su nivel de reserva.</p>
+          <div id="lista-expedientes"></div>
+          <p class="vacio oculto" id="bandeja-vacia">No tiene expedientes asignados pendientes.</p>
+        </section>
 
-        <!-- Bloque pena (si culpable) -->
-        <fieldset class="bloque" id="bloque-pena">
-          <legend>Pena</legend>
-          <div class="campo">
-            <label for="entrada-tipo-pena">Tipo</label>
-            <select id="entrada-tipo-pena">
-              <option value="privativa_libertad">Privativa de libertad</option>
-              <option value="multa">Multa</option>
-              <option value="mixta">Mixta (privación + multa)</option>
-            </select>
+        <!-- Asistente de sentencia -->
+        <section id="vista-asistente" class="oculto" tabindex="-1" aria-labelledby="h-asistente">
+          <div class="cabecera-vista">
+            <h2 class="titulo-vista" id="h-asistente">Dictar sentencia</h2>
+            <button class="btn-texto" id="btn-cerrar-asistente" type="button">‹ Volver a expedientes</button>
           </div>
-          <div class="fila">
-            <div class="campo" id="campo-duracion">
-              <label for="entrada-duracion">Duración (meses)</label>
-              <input id="entrada-duracion" type="number" min="1" value="36" />
+
+          <div class="stepper" aria-hidden="true">
+            <span class="paso-ind on" data-ind="1"><span class="n">1</span> Redactar</span>
+            <span class="paso-ind" data-ind="2"><span class="n">2</span> Revisar</span>
+            <span class="paso-ind" data-ind="3"><span class="n">3</span> Firmar</span>
+          </div>
+
+          <!-- Paso 1: redactar -->
+          <div id="paso-redactar" class="tarjeta">
+            <div class="encabezado-sentencia" style="margin-bottom:1rem">
+              <p style="margin:0;font-size:0.9rem;color:var(--tinta-2)">
+                Expediente <strong id="red-numero">—</strong> · Procesado <span id="red-procesado">—</span>
+              </p>
             </div>
-            <div class="campo oculto" id="campo-multa">
-              <label for="entrada-multa">Multa (USD)</label>
-              <input id="entrada-multa" type="number" min="1" step="0.01" value="500" />
+            <div class="campo">
+              <label for="entrada-considerandos">Considerandos</label>
+              <textarea id="entrada-considerandos" rows="5" placeholder="Hechos probados y fundamentos de derecho…"></textarea>
+              <p class="pista">Resuma la valoración de la prueba y el sustento jurídico.</p>
+            </div>
+            <fieldset class="bloque">
+              <legend>Veredicto</legend>
+              <div class="opciones">
+                <label class="radio"><input type="radio" name="veredicto" value="culpable" checked /> Culpable</label>
+                <label class="radio"><input type="radio" name="veredicto" value="absuelto" /> Absuelto</label>
+              </div>
+            </fieldset>
+            <fieldset class="bloque" id="bloque-pena">
+              <legend>Pena</legend>
+              <div class="campo">
+                <label for="entrada-tipo-pena">Tipo</label>
+                <select id="entrada-tipo-pena">
+                  <option value="privativa_libertad">Privativa de libertad</option>
+                  <option value="multa">Multa</option>
+                  <option value="mixta">Mixta (privación y multa)</option>
+                </select>
+              </div>
+              <div class="dos-columnas">
+                <div class="campo" id="campo-duracion">
+                  <label for="entrada-duracion">Duración (meses)</label>
+                  <input id="entrada-duracion" type="number" min="1" value="36" />
+                </div>
+                <div class="campo oculto" id="campo-multa">
+                  <label for="entrada-multa">Multa (USD)</label>
+                  <input id="entrada-multa" type="number" min="1" step="0.01" value="500" />
+                </div>
+              </div>
+            </fieldset>
+            <fieldset class="bloque oculto" id="bloque-absolucion">
+              <legend>Absolución</legend>
+              <div class="campo">
+                <label for="entrada-motivo">Motivo</label>
+                <textarea id="entrada-motivo" rows="2" placeholder="Duda razonable; falta de prueba de cargo…"></textarea>
+              </div>
+            </fieldset>
+            <div class="campo">
+              <label for="entrada-normas">Normas aplicadas (separadas por coma)</label>
+              <input id="entrada-normas" placeholder="COIP art. 189, COIP art. 44" />
+            </div>
+            <div class="acciones-paso">
+              <span class="guardado" id="estado-borrador"></span>
+              <div class="acciones-der">
+                <button class="secundario" id="btn-guardar-borrador" type="button">Guardar borrador</button>
+                <button class="primario" id="btn-a-revisar" type="button">Revisar →</button>
+              </div>
+            </div>
+            <p class="mensaje" id="msg-redactar" role="status" aria-live="polite"></p>
+          </div>
+
+          <!-- Paso 2: revisar (documento) -->
+          <div id="paso-revisar" class="tarjeta oculto">
+            <p class="ayuda">Así quedará la sentencia. Es exactamente lo que se firmará.</p>
+            <p class="mensaje" id="msg-revisar" role="status" aria-live="polite"></p>
+            <div class="documento" id="doc-render"></div>
+            <div class="acciones-paso">
+              <button class="secundario" id="btn-volver-redactar" type="button">← Volver a redactar</button>
+              <button class="primario" id="btn-a-firmar" type="button">Continuar a firmar →</button>
             </div>
           </div>
-        </fieldset>
 
-        <!-- Bloque absolución (si absuelto) -->
-        <fieldset class="bloque oculto" id="bloque-absolucion">
-          <legend>Absolución</legend>
-          <div class="campo">
-            <label for="entrada-motivo">Motivo de la absolución</label>
-            <textarea id="entrada-motivo" rows="2" placeholder="Duda razonable; falta de prueba de cargo..."></textarea>
+          <!-- Paso 3: firmar -->
+          <div id="paso-firmar" class="tarjeta oculto">
+            <div class="aviso-grave">
+              <p class="t" id="firmar-titulo">Está por firmar una sentencia</p>
+              <p id="firmar-detalle"></p>
+            </div>
+            <div class="tranquilizador">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 4 6v6c0 5 3.5 7.5 8 9 4.5-1.5 8-4 8-9V6z" /><path d="m9 12 2 2 4-4" />
+              </svg>
+              <p>Su firma es <strong>anónima y verificable</strong>: prueba que la dictó un magistrado del tribunal sin revelar quién. Solo una orden con quórum de auditores podría revelar su identidad.</p>
+            </div>
+            <div class="acciones-paso">
+              <button class="secundario" id="btn-volver-revisar" type="button">← Volver a revisar</button>
+              <button class="primario" id="btn-firmar" type="button">Firmar y emitir</button>
+            </div>
+            <p class="mensaje" id="msg-firmar" role="status" aria-live="polite"></p>
           </div>
-        </fieldset>
 
-        <div class="campo">
-          <label for="entrada-normas">Normas aplicadas (separadas por coma)</label>
-          <input id="entrada-normas" placeholder="COIP art. 189, COIP art. 44" />
-        </div>
+          <!-- Comprobante -->
+          <div id="paso-comprobante" class="tarjeta comprobante oculto">
+            <div class="sello-ok" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7" /></svg>
+            </div>
+            <h3 style="margin:0 0 0.2rem">Sentencia emitida</h3>
+            <p class="ayuda" style="margin:0">Se registró y quedó disponible para consulta pública.</p>
+            <div class="recibo">
+              <div class="recibo-fila"><span class="k">Expediente</span><span class="v" id="rec-expediente">—</span></div>
+              <div class="recibo-fila"><span class="k">Fecha y hora</span><span class="v" id="rec-fecha">—</span></div>
+              <div class="recibo-fila"><span class="k">Folio</span><span class="v mono" id="rec-folio">—</span></div>
+            </div>
+            <p class="ayuda" style="margin:1rem 0 1rem">Cualquiera puede verificar esta sentencia en el portal público.</p>
+            <button class="primario" id="btn-fin" type="button">Volver a expedientes</button>
+          </div>
+        </section>
 
-        <div class="fila">
-          <button id="btn-revisar" type="button" class="secundario">Revisar (vista previa + saneamiento)</button>
-          <button id="btn-emitir" type="button">Firmar y emitir</button>
-        </div>
-        <p class="ayuda">
-          Antes de firmar, el documento se depura de metadatos (SEC-27) y se cifra la identidad
-          hacia la clave de auditoría (SEC-15). La transmisión es diferida (jitter, SEC-14).
-        </p>
-        <pre id="resultado" class="resultado"></pre>
-      </section>
+        <!-- Cola de salida -->
+        <section id="vista-cola" class="oculto" tabindex="-1" aria-labelledby="h-cola">
+          <h2 class="titulo-vista" id="h-cola">Cola de salida</h2>
+          <p class="ayuda">Las sentencias se guardan cifradas en este equipo y se envían cuando hay conexión. Si falla, quedan en cola y se reintentan sin volver a firmarse.</p>
+          <div class="tarjeta">
+            <p style="margin:0 0 0.8rem">Pendientes de envío: <strong id="txt-pendientes" aria-live="polite">—</strong></p>
+            <button class="secundario" id="btn-sincronizar" type="button">Enviar ahora</button>
+            <p class="mensaje" id="msg-cola" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+      </main>
 
-      <!-- Pantalla 6: Cola local cifrada (SEC-29) -->
-      <section class="tarjeta oculto" id="panel-outbox">
-        <h2>Cola local cifrada</h2>
-        <p class="ayuda">
-          Las sentencias se guardan cifradas en este equipo (SQLCipher) y se transmiten
-          cuando hay red; si la conexión falla, quedan en cola y se reenvían sin volver a firmarse (SEC-29).
-        </p>
-        <p>Pendientes de entrega: <strong id="txt-pendientes">—</strong></p>
-        <div class="fila">
-          <button id="btn-sincronizar" type="button" class="secundario">Sincronizar ahora</button>
-        </div>
-        <pre id="resultado-outbox" class="resultado"></pre>
-      </section>
-    </main>
+      <p class="pie">PLATAFORMA LYNX CORE · JUEZ SEGURO</p>
+    </div>
   </body>
 </html>

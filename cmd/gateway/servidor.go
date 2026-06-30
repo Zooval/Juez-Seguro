@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"juezseguro/core/internal/acceso"
@@ -63,6 +64,9 @@ type Servidor struct {
 	altaCuentas   AltaCuentas        // opcional; nil deshabilita provisioning
 	gestorRoles   *acceso.GestorRoles
 	fuenteSorteo  expedientes.FuenteAleatoria // por defecto FuenteCripto
+	// dominiosPermitidos restringe la identificación a cuentas institucionales
+	// (allowlist por dominio de correo). Vacío = sin restricción (desarrollo).
+	dominiosPermitidos []string
 }
 
 // NuevoServidor arma el gateway con sus dependencias.
@@ -113,6 +117,33 @@ func (s *Servidor) ConProvisioning(alta AltaCuentas, gestor *acceso.GestorRoles)
 func (s *Servidor) ConFuenteSorteo(f expedientes.FuenteAleatoria) *Servidor {
 	s.fuenteSorteo = f
 	return s
+}
+
+// ConDominios restringe la identificación a cuentas cuyo dominio de correo esté
+// en la allowlist institucional (p. ej. "epn.edu.ec"). Lista vacía = sin
+// restricción (desarrollo). El servidor es la autoridad: el cliente valida el
+// dominio solo para la experiencia de usuario.
+func (s *Servidor) ConDominios(dominios []string) *Servidor {
+	s.dominiosPermitidos = dominios
+	return s
+}
+
+// dominioAceptado indica si el identificador pertenece a un dominio permitido.
+func (s *Servidor) dominioAceptado(identificador string) bool {
+	if len(s.dominiosPermitidos) == 0 {
+		return true
+	}
+	at := strings.LastIndex(identificador, "@")
+	if at < 0 {
+		return false
+	}
+	dominio := strings.ToLower(identificador[at+1:])
+	for _, d := range s.dominiosPermitidos {
+		if dominio == strings.ToLower(strings.TrimSpace(d)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Rutas registra los endpoints del gateway. Toda petición pasa primero por la
@@ -362,6 +393,18 @@ func (s *Servidor) identificar(w http.ResponseWriter, r *http.Request) {
 
 	if s.control.EstaBloqueado(pet.Identificador) {
 		responderError(w, http.StatusTooManyRequests, acceso.MensajeGenerico)
+		return
+	}
+
+	// Allowlist de dominio institucional. Un dominio no permitido se trata como
+	// una denegación genérica para no revelar la política ni la existencia de la
+	// cuenta (SEC-02 anti-enumeración) y cuenta para el bloqueo (SEC-05).
+	if !s.dominioAceptado(pet.Identificador) {
+		if s.control.RegistrarFallo(pet.Identificador) {
+			responderError(w, http.StatusTooManyRequests, acceso.MensajeGenerico)
+		} else {
+			responderError(w, http.StatusUnauthorized, identidad.MensajeGenerico)
+		}
 		return
 	}
 
