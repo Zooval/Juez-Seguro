@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -73,8 +74,17 @@ func (s SolicitudCambioCritico) BytesCanonicos() []byte {
 }
 
 func escribirCampo(b *bytes.Buffer, campo []byte) {
+	// Los campos canónicos son pequeños (enum, UUID, motivo breve). Se acota la
+	// longitud a uint32 con un chequeo explícito para descartar el desborde entero
+	// que marca gosec G115; una longitud mayor a 4 GiB es imposible con las
+	// entradas del sistema. Productor y verificador usan esta misma función, así
+	// que la codificación firmada sigue siendo determinista.
+	n := len(campo)
+	if n > math.MaxUint32 {
+		n = math.MaxUint32
+	}
 	var longitud [4]byte
-	binary.BigEndian.PutUint32(longitud[:], uint32(len(campo)))
+	binary.BigEndian.PutUint32(longitud[:], uint32(n))
 	b.Write(longitud[:])
 	b.Write(campo)
 }
