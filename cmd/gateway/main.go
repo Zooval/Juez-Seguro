@@ -7,11 +7,13 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/expedientes"
+	"juezseguro/core/internal/gobernanza"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/mensajeria"
 	"juezseguro/core/internal/sesion"
@@ -51,6 +54,10 @@ func main() {
 		ConGestionExpedientes(expedientesStore).
 		ConProvisioning(padron, gestorRoles).
 		ConDominios(dominiosPermitidos())
+	if pol, ok := politicaGobernanzaDesdeEnv(); ok {
+		servidor.ConGobernanza(pol)
+		log.Printf("gateway: gobernanza multifirma activa (umbral %d)", pol.Umbral())
+	}
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -195,4 +202,39 @@ func dominiosPermitidos() []string {
 		}
 	}
 	return ds
+}
+
+// politicaGobernanzaDesdeEnv construye la política multifirma de SEC-30 desde el
+// entorno: GOBERNANZA_APROBADORES (claves públicas Ed25519 en hex, separadas por
+// coma) y GOBERNANZA_UMBRAL (entero m). Si no está configurada o es inválida, la
+// gobernanza queda deshabilitada (el endpoint responde 503) y se avisa en el log.
+func politicaGobernanzaDesdeEnv() (gobernanza.Politica, bool) {
+	crudo := strings.TrimSpace(os.Getenv("GOBERNANZA_APROBADORES"))
+	if crudo == "" {
+		return gobernanza.Politica{}, false
+	}
+	var claves [][]byte
+	for _, h := range strings.Split(crudo, ",") {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		clave, err := hex.DecodeString(h)
+		if err != nil {
+			log.Printf("gateway: GOBERNANZA_APROBADORES con hex inválido; gobernanza deshabilitada")
+			return gobernanza.Politica{}, false
+		}
+		claves = append(claves, clave)
+	}
+	umbral, err := strconv.Atoi(strings.TrimSpace(envODefault("GOBERNANZA_UMBRAL", "0")))
+	if err != nil {
+		log.Printf("gateway: GOBERNANZA_UMBRAL inválido; gobernanza deshabilitada")
+		return gobernanza.Politica{}, false
+	}
+	pol, err := gobernanza.NuevaPolitica(claves, umbral)
+	if err != nil {
+		log.Printf("gateway: política de gobernanza inválida (%v); gobernanza deshabilitada", err)
+		return gobernanza.Politica{}, false
+	}
+	return pol, true
 }
