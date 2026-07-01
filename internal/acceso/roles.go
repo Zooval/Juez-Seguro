@@ -41,6 +41,10 @@ const (
 	// Exclusivas del administrador.
 	FuncGestionarUsuarios Funcion = "gestionar_usuarios"
 	FuncGestionarRoles    Funcion = "gestionar_roles"
+	// Poder INICIAR una solicitud de cambio crítico (desactivar anonimato,
+	// cifrado o inmutabilidad). Tener esta función NO basta para ejecutarlo: la
+	// operación sigue requiriendo aprobación multifirma m-de-n (SEC-30).
+	FuncSolicitarCambioCritico Funcion = "solicitar_cambio_critico"
 	// Exclusivas del operador técnico (operación, sin poderes judiciales ni de
 	// auditoría ni de configuración de seguridad).
 	FuncOperarInfraestructura Funcion = "operar_infraestructura"
@@ -65,8 +69,9 @@ var permisosPorRol = map[Rol]map[Funcion]bool{
 		FuncRevisarAuditoria: true,
 	},
 	RolAdministrador: {
-		FuncGestionarUsuarios: true,
-		FuncGestionarRoles:    true,
+		FuncGestionarUsuarios:      true,
+		FuncGestionarRoles:         true,
+		FuncSolicitarCambioCritico: true,
 	},
 	RolOperadorTecnico: {
 		FuncOperarInfraestructura: true,

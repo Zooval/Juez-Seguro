@@ -13,6 +13,7 @@ import (
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/expedientes"
+	"juezseguro/core/internal/gobernanza"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
 	"juezseguro/core/internal/transito"
@@ -63,7 +64,10 @@ type Servidor struct {
 	gestionExp    GestionExpedientes // opcional; nil deshabilita alta/listado de causas
 	altaCuentas   AltaCuentas        // opcional; nil deshabilita provisioning
 	gestorRoles   *acceso.GestorRoles
-	fuenteSorteo  expedientes.FuenteAleatoria // por defecto FuenteCripto
+	// politicaGobernanza guarda la política multifirma de cambios críticos (SEC-30);
+	// nil deshabilita POST /gobernanza/cambio-critico (503).
+	politicaGobernanza *gobernanza.Politica
+	fuenteSorteo       expedientes.FuenteAleatoria // por defecto FuenteCripto
 	// dominiosPermitidos restringe la identificación a cuentas institucionales
 	// (allowlist por dominio de correo). Vacío = sin restricción (desarrollo).
 	dominiosPermitidos []string
@@ -109,6 +113,13 @@ func (s *Servidor) ConGestionExpedientes(g GestionExpedientes) *Servidor {
 func (s *Servidor) ConProvisioning(alta AltaCuentas, gestor *acceso.GestorRoles) *Servidor {
 	s.altaCuentas = alta
 	s.gestorRoles = gestor
+	return s
+}
+
+// ConGobernanza habilita el guardián multifirma de cambios críticos (SEC-30) con
+// la política dada (aprobadores autorizados + umbral m-de-n).
+func (s *Servidor) ConGobernanza(p gobernanza.Politica) *Servidor {
+	s.politicaGobernanza = &p
 	return s
 }
 
@@ -159,6 +170,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /expedientes", s.crearExpediente)
 	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
 	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
+	mux.HandleFunc("POST /gobernanza/cambio-critico", s.cambioCritico)
 	return conDepuracion(mux)
 }
 
