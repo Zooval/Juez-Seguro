@@ -12,9 +12,11 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"juezseguro/core/internal/domain"
@@ -28,6 +30,7 @@ const cadenaAuditoriaApp = "host=localhost port=5434 dbname=auditoria user=audit
 
 var migracionesAuditoria = []string{
 	"../../infra-ops/postgres/migrations/0003_auditoria.sql",
+	"../../infra-ops/postgres/migrations/0004_auditoria_inmutable.sql",
 }
 
 func aplicarMigracionesAuditoria(t *testing.T, admin *pgxpool.Pool) {
@@ -164,5 +167,97 @@ func TestAuditoriaSinColumnasDeIdentidad(t *testing.T) {
 	}
 	if encontradas == 0 {
 		t.Fatal("no se encontraron columnas; ¿se aplicó la migración?")
+	}
+}
+
+// conectarAdminConAlertas abre una conexión con el rol DUEÑO/superusuario
+// (el DBA) y engancha un manejador que captura las alertas (RAISE WARNING) que
+// emita la base — así el test puede comprobar la «alerta inmediata» de SEC-21.
+func conectarAdminConAlertas(t *testing.T) (*pgxpool.Pool, func() []string) {
+	t.Helper()
+	config, err := pgxpool.ParseConfig(cadenaAuditoriaAdmin)
+	if err != nil {
+		t.Fatalf("configurando conexión admin: %v", err)
+	}
+	var mu sync.Mutex
+	var alertas []string
+	config.ConnConfig.OnNotice = func(_ *pgconn.PgConn, aviso *pgconn.Notice) {
+		if aviso.Severity == "WARNING" {
+			mu.Lock()
+			alertas = append(alertas, aviso.Message)
+			mu.Unlock()
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		t.Fatalf("conectando como admin con captura de alertas: %v", err)
+	}
+	return pool, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), alertas...)
+	}
+}
+
+// TestAuditoriaTriggerRechazaModificacionDeUnDBA es la prueba estrella de SEC-21:
+// aunque el DBA tenga privilegios plenos (dueño/superusuario), los triggers de la
+// base rechazan UPDATE y DELETE sobre el registro de auditoría y emiten una
+// alerta inmediata; el evento original permanece intacto.
+func TestAuditoriaTriggerRechazaModificacionDeUnDBA(t *testing.T) {
+	admin, alertas := conectarAdminConAlertas(t)
+	defer admin.Close()
+	aplicarMigracionesAuditoria(t, admin)
+	ctx := context.Background()
+
+	// El DBA inserta un evento legítimo que luego intentará manipular.
+	ref := "audit-dba-" + time.Now().Format("150405.000000")
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO auditoria.eventos (referencia, ocurrido_en, hash_documento, resultado, pseudonimo)
+		 VALUES ($1, now(), $2, 'ACEPTADA', 'tribunal-demo')`,
+		ref, make([]byte, 32)); err != nil {
+		t.Fatalf("preparando el evento a proteger: %v", err)
+	}
+
+	if _, err := admin.Exec(ctx, `UPDATE auditoria.eventos SET resultado = 'RECHAZADA' WHERE referencia = $1`, ref); err == nil {
+		t.Fatal("el trigger debió rechazar el UPDATE de un DBA (SEC-21)")
+	}
+	if _, err := admin.Exec(ctx, `DELETE FROM auditoria.eventos WHERE referencia = $1`, ref); err == nil {
+		t.Fatal("el trigger debió rechazar el DELETE de un DBA (SEC-21)")
+	}
+
+	// El evento permanece inalterado pese a los intentos del DBA.
+	var resultado string
+	if err := admin.QueryRow(ctx, `SELECT resultado FROM auditoria.eventos WHERE referencia = $1`, ref).Scan(&resultado); err != nil {
+		t.Fatalf("el evento debió permanecer almacenado: %v", err)
+	}
+	if resultado != "ACEPTADA" {
+		t.Fatalf("el evento fue alterado pese al trigger: resultado = %q", resultado)
+	}
+
+	// Alerta inmediata: cada intento generó su RAISE WARNING marcado SEC-21.
+	got := alertas()
+	if len(got) < 2 {
+		t.Fatalf("se esperaban ≥2 alertas SEC-21 (UPDATE y DELETE), hubo %d: %v", len(got), got)
+	}
+	for _, a := range got {
+		if !strings.Contains(a, "SEC-21 ALERTA") {
+			t.Fatalf("alerta sin la marca esperada: %q", a)
+		}
+	}
+}
+
+// TestAuditoriaTriggerRechazaTruncate comprueba que ni siquiera un TRUNCATE del
+// DBA puede vaciar el registro de auditoría (SEC-21), y que genera alerta.
+func TestAuditoriaTriggerRechazaTruncate(t *testing.T) {
+	admin, alertas := conectarAdminConAlertas(t)
+	defer admin.Close()
+	aplicarMigracionesAuditoria(t, admin)
+	ctx := context.Background()
+
+	if _, err := admin.Exec(ctx, `TRUNCATE auditoria.eventos`); err == nil {
+		t.Fatal("el trigger debió rechazar el TRUNCATE de un DBA (SEC-21)")
+	}
+	if len(alertas()) == 0 {
+		t.Fatal("el intento de TRUNCATE debió generar una alerta SEC-21 inmediata")
 	}
 }

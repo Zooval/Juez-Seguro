@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"juezseguro/core/internal/contracts"
@@ -28,7 +29,22 @@ func main() {
 	dsn := requerirEnv("MS_AUDITORIA_DSN")
 	puerto := envODefault("MS_AUDITORIA_PUERTO", "8083")
 
-	pool, err := pgxpool.New(context.Background(), dsn)
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		log.Fatalf("ms-auditoria: DSN inválido: %v", err)
+	}
+	// SEC-21: si la base emite una alerta (RAISE WARNING del trigger de
+	// inmutabilidad ante un intento de UPDATE/DELETE/TRUNCATE), se registra de
+	// inmediato en el log del servicio. La alerta primaria vive en el log del
+	// servidor PostgreSQL; esto la surface también aquí cuando llega por la
+	// conexión del microservicio.
+	config.ConnConfig.OnNotice = func(_ *pgconn.PgConn, aviso *pgconn.Notice) {
+		if aviso.Severity == "WARNING" {
+			log.Printf("ms-auditoria: ALERTA de la base de auditoría: %s", aviso.Message)
+		}
+	}
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
 		log.Fatalf("ms-auditoria: conectando a PostgreSQL: %v", err)
 	}
