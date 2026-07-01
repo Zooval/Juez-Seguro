@@ -47,6 +47,24 @@ func TestRepositorioAuditoriaMemoriaRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRepositorioAuditoriaMemoriaConservaCifrado(t *testing.T) {
+	repo := NuevoRepositorioAuditoriaMemoria(nil)
+	ctx := context.Background()
+
+	reg := registroValido()
+	reg.CifradoIdentidad = []byte{0x0A, 0x0B, 0x0C, 0x0D}
+	if err := repo.Registrar(ctx, "con-cifrado", reg); err != nil {
+		t.Fatalf("registrando: %v", err)
+	}
+	lista, _ := repo.Listar(ctx, 10)
+	if len(lista) != 1 {
+		t.Fatalf("se esperaba 1 evento, hay %d", len(lista))
+	}
+	if string(lista[0].CifradoIdentidad) != string(reg.CifradoIdentidad) {
+		t.Fatalf("no se conservó CifradoIdentidad: %v", lista[0].CifradoIdentidad)
+	}
+}
+
 func TestRepositorioAuditoriaMemoriaIdempotente(t *testing.T) {
 	repo := NuevoRepositorioAuditoriaMemoria(nil)
 	ctx := context.Background()

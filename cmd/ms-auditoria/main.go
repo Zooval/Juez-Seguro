@@ -51,7 +51,7 @@ func main() {
 	defer pool.Close()
 
 	repo := persistencia.NuevoRepositorioAuditoriaPostgres(pool)
-	servidor := NuevoServidor()
+	servidor := NuevoServidor(repo)
 	if cierre := conectarNats(repo); cierre != nil {
 		defer cierre()
 	}
