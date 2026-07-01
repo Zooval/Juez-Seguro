@@ -157,6 +157,28 @@ func TestVerificarLedger(t *testing.T) {
 	}
 }
 
+func TestIntegridadEndpoint(t *testing.T) {
+	srv := nuevoServidorDePrueba(verificadorFalso{})
+	if rec := hacerPeticion(t, srv, http.MethodPost, "/fallos", sobreDePrueba()); rec.Code != http.StatusCreated {
+		t.Fatalf("almacenar: %d", rec.Code)
+	}
+
+	rec := hacerPeticion(t, srv, http.MethodGet, "/integridad", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("se esperaba 200 (íntegro), fue %d: %s", rec.Code, rec.Body)
+	}
+	var rep map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("reporte inválido: %v", err)
+	}
+	if rep["integro"] != true {
+		t.Fatalf("se esperaba integro=true; got %v", rep["integro"])
+	}
+	if rep["revisados"].(float64) != 1 {
+		t.Fatalf("revisados = %v; se esperaba 1", rep["revisados"])
+	}
+}
+
 // errFirma devuelve un error no nil para simular firma inválida.
 func errFirma() error { return &erroresFirma{} }
 

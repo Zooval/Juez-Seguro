@@ -41,6 +41,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("GET /fallos/{id}", s.consultarFallo)
 	mux.HandleFunc("GET /clave-tribunal", s.claveTribunalPublica)
 	mux.HandleFunc("GET /ledger/verificar", s.verificarLedger)
+	mux.HandleFunc("GET /integridad", s.verificarIntegridad)
 	return conCORS(mux)
 }
 
@@ -167,6 +168,34 @@ func (s *Servidor) verificarLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responderJSON(w, http.StatusOK, map[string]string{"ledger": "íntegro"})
+}
+
+// verificarIntegridad ejecuta la verificación de integridad bajo demanda (SEC-22):
+// recalcula el hash de cada documento y lo contrasta con el original, y comprueba
+// la cadena. Devuelve un reporte de atestación con los fallos comprometidos (por
+// su id, sin identidad del emisor). Si hay alguna anomalía responde 409 para que
+// el consumidor la trate como incidente.
+func (s *Servidor) verificarIntegridad(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.repo.VerificarIntegridad(r.Context())
+	if err != nil {
+		responderError(w, http.StatusInternalServerError, "no se pudo verificar la integridad")
+		return
+	}
+	comprometidos := make([]string, 0, len(rep.Comprometidos))
+	for _, d := range rep.Comprometidos {
+		comprometidos = append(comprometidos, d.ID)
+	}
+	cuerpo := map[string]any{
+		"integro":        rep.Integro(),
+		"revisados":      rep.Revisados,
+		"cadena_integra": rep.CadenaIntegra,
+		"comprometidos":  comprometidos,
+	}
+	codigo := http.StatusOK
+	if !rep.Integro() {
+		codigo = http.StatusConflict
+	}
+	responderJSON(w, codigo, cuerpo)
 }
 
 func responderJSON(w http.ResponseWriter, codigo int, cuerpo any) {
