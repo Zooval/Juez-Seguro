@@ -41,6 +41,14 @@ type RegistroAuditoria struct {
 	// PseudonimoEmisor es la referencia pseudónima del magistrado (SEC-19),
 	// nunca su identidad real.
 	PseudonimoEmisor string
+
+	// CifradoIdentidad es la identidad del juez CIFRADA hacia la clave de umbral
+	// de auditoría (SEC-15/19), en su forma en alambre `C1(32)||nonce(24)||AEAD`.
+	// Es opcional: solo llega cuando el emisor la adjunta. NUNCA es texto plano —
+	// el backend no posee ninguna clave para descifrarla; únicamente el quórum
+	// k-de-n de auditores, ejecutando la ceremonia de revelación, puede abrirla.
+	// Se conserva para que esa revelación autorizada sea posible en el futuro.
+	CifradoIdentidad []byte
 }
 
 // Validar garantiza los invariantes del registro antes de persistirlo en el
@@ -72,4 +80,37 @@ func (r RegistroAuditoria) Validar() error {
 func PseudonimoDesdeClave(clavePublica []byte) string {
 	suma := sha256.Sum256(clavePublica)
 	return "tribunal-" + hex.EncodeToString(suma[:8])
+}
+
+// Tamaños de la forma en alambre del cifrado de identidad
+// (`C1(32)||nonce(24)||AEAD`), espejo de
+// `seguridad::desanonimizacion::CifradoIdentidad::desde_bytes`. El punto efímero
+// C1 son los primeros 32 bytes; se exige al menos C1||nonce para considerar el
+// cifrado estructuralmente presente.
+const (
+	tamanoPuntoC1                = 32
+	tamanoNonceIdentidad         = 24
+	TamanoMinimoCifradoIdentidad = tamanoPuntoC1 + tamanoNonceIdentidad
+)
+
+// PseudonimoVerificable deriva la referencia pseudónima verificable del emisor
+// (SEC-19).
+//
+// Cuando el sobre trae la identidad cifrada hacia la clave de umbral de auditoría
+// (`cifradoIdentidad`, forma `C1||nonce||AEAD`), el pseudónimo es el punto efímero
+// C1 en hexadecimal. C1 es la MISMA manija sobre la que opera la ceremonia de
+// revelación k-de-n (`P_i = a_i·C1`): es público por diseño, por sí solo no
+// revela identidad, y cualquiera con el cifrado almacenado lo recomputa
+// (VERIFICABLE). La identidad real tras ese pseudónimo solo puede revelarse
+// reuniendo k partes de auditores; ningún componente del backend puede hacerlo.
+//
+// Sin identidad cifrada (camino vivo actual: el cliente aún no la adjunta, SEC-15
+// no cableado), se recurre al pseudónimo del tribunal a partir de la clave de
+// grupo. Un cifrado presente pero malformado (más corto que C1||nonce) se trata
+// como ausente para no fabricar una referencia falsa.
+func PseudonimoVerificable(cifradoIdentidad, claveGrupo []byte) string {
+	if len(cifradoIdentidad) >= TamanoMinimoCifradoIdentidad {
+		return "juez:" + hex.EncodeToString(cifradoIdentidad[:tamanoPuntoC1])
+	}
+	return PseudonimoDesdeClave(claveGrupo)
 }

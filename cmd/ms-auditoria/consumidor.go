@@ -15,7 +15,12 @@ import (
 // recibido de `fallos.validados` (SEC-18). El evento contiene la marca de tiempo,
 // el hash del documento y el resultado de la validación (ACEPTADA: el sobre llega
 // por el asunto de validados, ya verificado por el ms-validador), más la
-// referencia pseudónima del emisor —nunca su identidad real—.
+// referencia pseudónima VERIFICABLE del emisor (SEC-19) —nunca su identidad real—.
+//
+// Si el sobre adjunta la identidad cifrada hacia la clave de umbral de auditoría
+// (`cifrado_identidad`), el pseudónimo se ancla a ella (verificable y solo
+// reversible por el quórum k-de-n) y el criptograma se conserva para esa eventual
+// revelación autorizada. El backend jamás lo descifra.
 //
 // Es idempotente: un sobre ilegible o estructuralmente inválido se descarta
 // confirmándolo (devuelve nil, no es reintentable); solo un fallo transitorio al
@@ -35,11 +40,19 @@ func procesarFalloValidado(ctx context.Context, datos []byte, repo persistencia.
 		ocurrido = time.Now().UTC()
 	}
 
+	// Solo se conserva la identidad cifrada si viene estructuralmente bien formada
+	// (al menos C1||nonce); un blob más corto se ignora (se trata como ausente).
+	var cifradoIdentidad []byte
+	if len(sobre.CifradoIdentidad) >= domain.TamanoMinimoCifradoIdentidad {
+		cifradoIdentidad = sobre.CifradoIdentidad
+	}
+
 	registro := domain.RegistroAuditoria{
 		OcurridoEn:       ocurrido,
 		HashDocumento:    crypto.HashDocumento(sobre.DocumentoCifrado),
 		Resultado:        domain.ValidacionAceptada,
-		PseudonimoEmisor: domain.PseudonimoDesdeClave(sobre.ClavePublicaTribunal),
+		PseudonimoEmisor: domain.PseudonimoVerificable(cifradoIdentidad, sobre.ClavePublicaTribunal),
+		CifradoIdentidad: cifradoIdentidad,
 	}
 	if err := registro.Validar(); err != nil {
 		log.Printf("ms-auditoria: evento inválido para %q (%s), descartado", sobre.Nonce, err)

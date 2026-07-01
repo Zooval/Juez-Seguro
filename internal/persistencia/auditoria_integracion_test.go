@@ -31,6 +31,7 @@ const cadenaAuditoriaApp = "host=localhost port=5434 dbname=auditoria user=audit
 var migracionesAuditoria = []string{
 	"../../infra-ops/postgres/migrations/0003_auditoria.sql",
 	"../../infra-ops/postgres/migrations/0004_auditoria_inmutable.sql",
+	"../../infra-ops/postgres/migrations/0005_auditoria_identidad.sql",
 }
 
 func aplicarMigracionesAuditoria(t *testing.T, admin *pgxpool.Pool) {
@@ -156,6 +157,13 @@ func TestAuditoriaSinColumnasDeIdentidad(t *testing.T) {
 		}
 		encontradas++
 		bajo := strings.ToLower(columna)
+		// Excepción sancionada por SEC-19: `cifrado_identidad` guarda la identidad
+		// CIFRADA hacia la clave de umbral (criptograma abrible solo por el quórum
+		// k-de-n), nunca identidad en claro. Es la única columna con "identidad"
+		// permitida; cualquier otra sería una fuga.
+		if bajo == "cifrado_identidad" {
+			continue
+		}
 		for _, termino := range terminosIdentidad {
 			if strings.Contains(bajo, termino) {
 				t.Fatalf("la columna %q podría contener identidad del emisor (viola SEC-18)", columna)
@@ -259,5 +267,54 @@ func TestAuditoriaTriggerRechazaTruncate(t *testing.T) {
 	}
 	if len(alertas()) == 0 {
 		t.Fatal("el intento de TRUNCATE debió generar una alerta SEC-21 inmediata")
+	}
+}
+
+// TestAuditoriaConservaIdentidadCifrada (SEC-19) prueba en vivo que el criptograma
+// de identidad se persiste y se recupera íntegro para la revelación k-de-n, y que
+// el pseudónimo verificable se almacena junto a él.
+func TestAuditoriaConservaIdentidadCifrada(t *testing.T) {
+	admin := conectarComo(t, cadenaAuditoriaAdmin)
+	aplicarMigracionesAuditoria(t, admin)
+	admin.Close()
+
+	app := conectarComo(t, cadenaAuditoriaApp)
+	defer app.Close()
+
+	repo := NuevoRepositorioAuditoriaPostgres(app)
+	ref := "audit-id-" + time.Now().Format("150405.000000")
+
+	c1 := make([]byte, 32)
+	for i := range c1 {
+		c1[i] = byte(0x30 + i)
+	}
+	cifrado := append(append([]byte{}, c1...), make([]byte, 24+16)...) // C1||nonce||AEAD
+
+	reg := registroIntegracion()
+	reg.CifradoIdentidad = cifrado
+	reg.PseudonimoEmisor = domain.PseudonimoVerificable(cifrado, []byte("clave-de-grupo-demo"))
+	if err := repo.Registrar(context.Background(), ref, reg); err != nil {
+		t.Fatalf("registrando evento con identidad cifrada: %v", err)
+	}
+
+	lista, err := repo.Listar(context.Background(), 200)
+	if err != nil {
+		t.Fatalf("listando: %v", err)
+	}
+	var hallado *RegistroAlmacenado
+	for i := range lista {
+		if lista[i].Referencia == ref {
+			hallado = &lista[i]
+			break
+		}
+	}
+	if hallado == nil {
+		t.Fatal("el evento con identidad cifrada no apareció")
+	}
+	if string(hallado.CifradoIdentidad) != string(cifrado) {
+		t.Fatal("el criptograma de identidad no se conservó íntegro (revelación imposible)")
+	}
+	if hallado.PseudonimoEmisor != reg.PseudonimoEmisor {
+		t.Fatalf("pseudónimo almacenado = %q; se esperaba %q", hallado.PseudonimoEmisor, reg.PseudonimoEmisor)
 	}
 }

@@ -33,12 +33,18 @@ func (r *RepositorioAuditoriaPostgres) Registrar(ctx context.Context, referencia
 		return err
 	}
 	hash := reg.HashDocumento
+	// cifrado_identidad se guarda como NULL cuando no viene, para no almacenar un
+	// blob vacío indistinguible de "sin identidad adjunta".
+	var cifrado []byte
+	if len(reg.CifradoIdentidad) > 0 {
+		cifrado = reg.CifradoIdentidad
+	}
 	if _, err := r.pool.Exec(ctx,
 		`INSERT INTO auditoria.eventos
-		   (referencia, ocurrido_en, hash_documento, resultado, pseudonimo)
-		 VALUES ($1, $2, $3, $4, $5)
+		   (referencia, ocurrido_en, hash_documento, resultado, pseudonimo, cifrado_identidad)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (referencia) DO NOTHING`,
-		referencia, reg.OcurridoEn, hash[:], string(reg.Resultado), reg.PseudonimoEmisor,
+		referencia, reg.OcurridoEn, hash[:], string(reg.Resultado), reg.PseudonimoEmisor, cifrado,
 	); err != nil {
 		return fmt.Errorf("persistencia: registrando evento de auditoría: %w", err)
 	}
@@ -52,7 +58,7 @@ func (r *RepositorioAuditoriaPostgres) Listar(ctx context.Context, limite int) (
 		limite = 100
 	}
 	filas, err := r.pool.Query(ctx,
-		`SELECT referencia, ocurrido_en, hash_documento, resultado, pseudonimo, registrado_en
+		`SELECT referencia, ocurrido_en, hash_documento, resultado, pseudonimo, cifrado_identidad, registrado_en
 		 FROM auditoria.eventos ORDER BY ocurrido_en DESC LIMIT $1`,
 		limite)
 	if err != nil {
@@ -65,7 +71,7 @@ func (r *RepositorioAuditoriaPostgres) Listar(ctx context.Context, limite int) (
 		var reg RegistroAlmacenado
 		var hash []byte
 		var resultado string
-		if err := filas.Scan(&reg.Referencia, &reg.OcurridoEn, &hash, &resultado, &reg.PseudonimoEmisor, &reg.RegistradoEn); err != nil {
+		if err := filas.Scan(&reg.Referencia, &reg.OcurridoEn, &hash, &resultado, &reg.PseudonimoEmisor, &reg.CifradoIdentidad, &reg.RegistradoEn); err != nil {
 			return nil, fmt.Errorf("persistencia: leyendo evento de auditoría: %w", err)
 		}
 		copy(reg.HashDocumento[:], hash)

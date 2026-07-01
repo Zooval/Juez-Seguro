@@ -71,6 +71,42 @@ func TestProcesarFalloValidadoGeneraEventoAislado(t *testing.T) {
 	}
 }
 
+func TestProcesarFalloValidadoConIdentidadCifrada(t *testing.T) {
+	sobre, _ := sobreDePrueba(t)
+	// C1(32)||nonce(24)||AEAD: un cifrado de identidad estructuralmente válido.
+	c1 := make([]byte, 32)
+	for i := range c1 {
+		c1[i] = byte(0xE0 + i)
+	}
+	sobre.CifradoIdentidad = append(append([]byte{}, c1...), make([]byte, 24+16)...)
+	datos, err := sobre.Serializar()
+	if err != nil {
+		t.Fatalf("serializando sobre con identidad cifrada: %v", err)
+	}
+
+	repo := persistencia.NuevoRepositorioAuditoriaMemoria(nil)
+	if err := procesarFalloValidado(context.Background(), datos, repo); err != nil {
+		t.Fatalf("procesando fallo con identidad cifrada: %v", err)
+	}
+	lista, _ := repo.Listar(context.Background(), 10)
+	if len(lista) != 1 {
+		t.Fatalf("se esperaba 1 evento, hay %d", len(lista))
+	}
+	ev := lista[0]
+
+	// Pseudónimo por-emisor verificable: anclado a C1, distinto del del tribunal.
+	if want := domain.PseudonimoVerificable(sobre.CifradoIdentidad, sobre.ClavePublicaTribunal); ev.PseudonimoEmisor != want {
+		t.Fatalf("pseudónimo = %q; se esperaba el verificable %q", ev.PseudonimoEmisor, want)
+	}
+	if ev.PseudonimoEmisor == domain.PseudonimoDesdeClave(sobre.ClavePublicaTribunal) {
+		t.Fatal("con identidad cifrada el pseudónimo no debe ser el del tribunal")
+	}
+	// El criptograma se conserva íntegro para la revelación k-de-n.
+	if string(ev.CifradoIdentidad) != string(sobre.CifradoIdentidad) {
+		t.Fatal("no se conservó la identidad cifrada para la revelación")
+	}
+}
+
 func TestProcesarFalloValidadoEsIdempotente(t *testing.T) {
 	_, datos := sobreDePrueba(t)
 	repo := persistencia.NuevoRepositorioAuditoriaMemoria(nil)

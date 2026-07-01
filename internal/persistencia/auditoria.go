@@ -27,6 +27,11 @@ type RegistroAlmacenado struct {
 	HashDocumento    [32]byte
 	Resultado        domain.ResultadoValidacion
 	PseudonimoEmisor string
+	// CifradoIdentidad es la identidad cifrada hacia la clave de umbral de
+	// auditoría (SEC-19), conservada para una eventual revelación k-de-n. Opcional
+	// y opaca: el backend no puede descifrarla. Nunca se expone en la vista
+	// pseudónima del auditor.
+	CifradoIdentidad []byte
 	// RegistradoEn es el instante en que el evento se escribió en la base de
 	// auditoría (distinto de OcurridoEn, el sello del fallo).
 	RegistradoEn time.Time
@@ -94,6 +99,7 @@ func (r *RepositorioAuditoriaMemoria) Registrar(_ context.Context, referencia st
 		HashDocumento:    reg.HashDocumento,
 		Resultado:        reg.Resultado,
 		PseudonimoEmisor: reg.PseudonimoEmisor,
+		CifradoIdentidad: reg.CifradoIdentidad,
 		RegistradoEn:     r.reloj(),
 	}
 	r.orden = append(r.orden, referencia)
