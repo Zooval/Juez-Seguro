@@ -25,6 +25,7 @@ pnpm-debug.log*
 .eslintcache
 
 cliente-magistrado/src-tauri/target/
+cliente-magistrado/crates/**/target/
 **/*.rs.bk
 
 backend-core/bin/
@@ -42,4 +43,14 @@ backend-core/vendor/
 .DS_Store
 Thumbs.db
 
-/docs
+# Documentación de trabajo y contexto local: NO se versiona. Se exceptúan solo
+# los entregables públicos (arquitectura, guía de ejecución y plan de rúbrica).
+/docs/*
+!/docs/arquitectura-c4.md
+!/docs/EJECUCION.md
+!/docs/mejoras-rubrica.md
+
+# Artefactos locales de desarrollo
+*.exe
+infra-ops/certs/
+infra-ops/override-test.yml

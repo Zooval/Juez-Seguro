@@ -58,9 +58,11 @@ cd "RAIZ\infra-ops"
 docker compose -f docker-compose.yml -f override-test.yml up -d --build
 docker compose -f docker-compose.yml -f override-test.yml ps   # todos Up / healthy
 ```
-Servicios que quedan arriba: `nats` (mTLS), `postgres-fallos`, `postgres-auditoria`, `gateway` (:8080), `validador`, `persistencia`.
+Servicios que quedan arriba: `nats` (mTLS), `postgres-fallos`, `postgres-auditoria`, `gateway` (:8080), `validador`, `persistencia` (:8081, API pública de consulta), `auditoria` (registro aislado SEC-18/19/21) y `portal` (:8090, consulta pública con verificación Ed25519 en el navegador).
 
-> Nota: `override-test.yml` solo remapea el **puerto host** de NATS a 24222 (Windows reserva el 4222). Internamente los servicios usan `nats:4222`.
+> Nota: `override-test.yml` solo remapea el **puerto host** de NATS a 24222 (Windows reserva el 4222). Internamente los servicios usan `nats:4222`. En Linux no hace falta.
+
+Variables opcionales (ver `infra-ops/.env.example`): `DOMINIOS_PERMITIDOS` (allowlist institucional del login), `GOBERNANZA_APROBADORES`/`GOBERNANZA_UMBRAL` (multifirma SEC-30; sin ellas el endpoint responde 503), `PORTAL_API_URL` (URL de la persistencia como la ve el navegador) y `MS_PERSISTENCIA_INTEGRIDAD_INTERVALO` (periodo del job de integridad SEC-22, por defecto 1h).
 
 ### B.2 — Probar el flujo con `cmd/firmar` (reproducible, sin cliente)
 ```powershell
@@ -76,8 +78,12 @@ $body = @{ sesion=$tok; fallo=$sobre } | ConvertTo-Json -Depth 12
 Invoke-RestMethod -Uri "http://localhost:8080/fallos" -Method Post -ContentType "application/json" -Body $body
 # 4. verificar el ledger encadenado por hash
 docker exec juez-pg-fallos psql -U fallos_admin -d fallos -c "SELECT id, posicion, encode(hash_bloque,'hex') AS hash FROM fallos.fallos ORDER BY posicion;"
+# 5. verificación de integridad bajo demanda (SEC-22) y registro de auditoría aislado (SEC-18)
+Invoke-RestMethod -Uri "http://localhost:8081/integridad"
+docker exec juez-pg-auditoria psql -U auditoria_admin -d auditoria -c "SELECT referencia, resultado, pseudonimo FROM auditoria.eventos;"
+# 6. portal público: abrir http://localhost:8090, buscar el fallo y ver la verificación en el navegador
 ```
-Resultado esperado: `/fallos` responde `{"estado":"encolado",...}` y el ledger gana una fila nueva (posición incremental, hash encadenado).
+Resultado esperado: `/fallos` responde `{"estado":"encolado",...}`, el ledger gana una fila nueva (posición incremental, hash encadenado), `/integridad` responde `{"integro":true,...}` y la base de auditoría tiene el evento con pseudónimo (sin identidad).
 
 ### B.3 — Probar con el cliente Tauri real (opcional)
 El cliente firma con la clave de sesión del magistrado (no la del tribunal de dev), así que hay que alinear la clave:
@@ -102,7 +108,9 @@ docker compose -f docker-compose.yml -f override-test.yml down
 | Servicio | Host | Interno |
 |---|---|---|
 | Gateway (HTTP) | 8080 | 8080 |
-| NATS (mTLS) | 24222 | 4222 |
+| Persistencia (API pública de consulta) | 8081 | 8081 |
+| Portal público (nginx) | 8090 | 80 |
+| NATS (mTLS) | 24222 (con override) / 4222 | 4222 |
 | Postgres fallos | 5433 | 5432 |
 | Postgres auditoría | 5434 | 5432 |
 

@@ -38,13 +38,14 @@ C4Container
     }
 
     System_Boundary(nube, "Backend desplegado (no confiable)") {
-        Container(gateway, "API Gateway", "Go", "Identificación · Sesión HMAC · RBAC · Anti-replay · Scrubbing de metadatos de red")
-        Container(validador, "MS Validador", "Go", "Verifica firma de grupo (Ed25519) e integridad SHA-256")
-        Container(persistencia, "MS Persistencia", "Go", "Ledger encadenado por hash (append-only)")
-        Container(portal, "Portal Web", "nginx · web", "Consulta y verificación pública con clave pública (planeado)")
+        Container(gateway, "API Gateway", "Go", "Identificación · Sesión HMAC · RBAC · Anti-replay · Scrubbing de metadatos de red · Gobernanza multifirma")
+        Container(validador, "MS Validador", "Go", "Verifica firma de grupo (Ed25519) e integridad SHA-256 · Rechaza firmantes suspendidos")
+        Container(persistencia, "MS Persistencia", "Go", "Ledger encadenado por hash (append-only) · Verificación periódica de integridad")
+        Container(auditoria, "MS Auditoría", "Go", "Registro de auditoría aislado · Pseudónimos verificables · Identidad cifrada k-de-n")
+        Container(portal, "Portal Web", "nginx · Vite/TS", "Consulta pública · Verificación Ed25519 en el navegador")
         ContainerQueue(nats, "NATS JetStream", "NATS", "Mensajería asíncrona · mTLS")
-        ContainerDb(pgf, "BD Fallos", "PostgreSQL 18 · RLS", "Ledger inmutable")
-        ContainerDb(pga, "BD Auditoría", "PostgreSQL 18 · RLS", "Registros de auditoría (aislada)")
+        ContainerDb(pgf, "BD Fallos", "PostgreSQL 18", "Ledger inmutable")
+        ContainerDb(pga, "BD Auditoría", "PostgreSQL 18", "Eventos de auditoría (aislada; triggers append-only)")
     }
 
     Rel(magistrado, cliente, "Usa")
@@ -53,9 +54,11 @@ C4Container
     Rel(nats, validador, "Consume fallos.entrada", "mTLS")
     Rel(validador, nats, "Publica fallos.validados", "mTLS")
     Rel(nats, persistencia, "Consume fallos.validados", "mTLS")
+    Rel(nats, auditoria, "Consume fallos.validados (consumidor durable propio)", "mTLS")
     Rel(persistencia, pgf, "Inserta fallo en el ledger", "TLS")
+    Rel(auditoria, pga, "Inserta evento de auditoría", "TLS")
     Rel(auditor, portal, "Consulta / verifica", "HTTPS")
-    Rel(portal, persistencia, "Lee fallos (público)", "HTTP")
+    Rel(portal, persistencia, "Lee fallos (público, CORS)", "HTTP")
 ```
 
 ---
@@ -64,17 +67,21 @@ C4Container
 
 | Contenedor | Componentes de seguridad | SEC / Estado |
 |---|---|---|
-| Cliente Tauri | Generación local de claves; entropía OsRng verificada; purga de memoria (zeroize); firma FROST-ed25519; **outbox SQLCipher** (cifrado en reposo) + clave en Credential Manager; **saneamiento de metadatos**; **jitter** | SEC-08/09/11/10·29/27/14 — implementado |
-| API Gateway | Identificación anti-enumeración; credencial de sesión HMAC con nonce de un solo uso; lockout por intentos; RBAC; **scrubbing de metadatos de red** | SEC-02/04/05/01·26 — *26 pendiente* |
-| MS Validador | Verificación de firma de grupo (Ed25519 RFC 8032); integridad SHA-256; ventana anti-replay 10 min | SEC-10/13/16/17 — implementado; **umbral k-de-n real (SEC-15/DKG) implementado** (el validador no cambia: FROST(Ed25519)=Ed25519) |
-| MS Persistencia | Ledger encadenado por hash (inmutabilidad); idempotencia anti-replay por nonce | SEC-12/18/19/… |
-| NATS | mTLS mutuo; consumidores durables | SEC-28 |
-| PostgreSQL (x2) | Aislamiento físico (subredes/credenciales distintas); RLS; TLS | SEC-21/22/… |
+| Cliente Tauri | Generación local de claves; entropía OsRng verificada; purga de memoria (zeroize); firma FROST-ed25519; **outbox SQLCipher** (cifrado en reposo) + clave en Credential Manager; **saneamiento de metadatos**; **jitter**; gating de acciones críticas por sesión | SEC-03/08/09/11/14/27/29 — implementado |
+| API Gateway | Identificación anti-enumeración; credencial de sesión HMAC con nonce de un solo uso; lockout por intentos; RBAC con separación de funciones; **scrubbing de metadatos de red**; consulta de logs solo rol auditor; **gobernanza multifirma m-de-n de cambios críticos** | SEC-01/02/04/05/20/26/30 — implementado |
+| MS Validador | Verificación de firma de grupo (Ed25519 RFC 8032); integridad SHA-256; ventana anti-replay 10 min; **rechazo de firmante suspendido**; acceso a expedientes denegado por defecto | SEC-07/10/13/16/17 — implementado; **umbral k-de-n real (SEC-15/DKG) implementado** (el validador no cambia: FROST(Ed25519)=Ed25519) |
+| MS Persistencia | Ledger encadenado por hash (append-only); anonimato estructural (sin columnas de identidad); sello temporal UUIDv7 inmutable; **verificación periódica de integridad** (hash recalculado vs. original + alerta) | SEC-12/23/24/22 — implementado |
+| MS Auditoría | **Registro de auditoría aislado** (BD propia, credenciales distintas); **referencia pseudónima verificable** anclada a C1 de la revelación k-de-n; identidad cifrada conservada (solo el quórum de auditores puede abrirla); idempotencia por redentrega | SEC-18/19 — implementado |
+| NATS | mTLS mutuo; consumidores durables independientes (persistencia y auditoría) | SEC-28 |
+| PostgreSQL (x2) | Aislamiento físico (redes/credenciales distintas); TLS con certificado de cliente; roles de mínimo privilegio (SELECT/INSERT); **triggers que rechazan UPDATE/DELETE/TRUNCATE incluso a un superusuario + alerta inmediata** | SEC-21/25 — implementado |
+| Portal Web | Verificación de la firma de grupo **en el navegador** (`@noble/ed25519`) contra la clave pública del tribunal; solo datos públicos (sin identidad) | SEC-16 (verificación pública) — implementado |
 
 ## Notas de honestidad (estado real)
-- **mTLS cliente↔backend:** hoy el gateway expone HTTP plano; mTLS efectivo requiere **Traefik** (planeado).
-- **Firma de grupo umbral (SEC-15/DKG):** **implementada** (k-de-n real). Ceremonia DKG FROST (`seguridad::dkg`), firma de umbral (`seguridad::firma_umbral`) y desanonimización por umbral (`seguridad::desanonimizacion`, ElGamal de umbral). La clave de grupo del DKG es el nuevo `TRIBUNAL_CLAVE_PUBLICA`; el validador la verifica sin cambios. Herramienta de ceremonia: `crates/ceremonia-dkg`. Detalle en [sec15-dkg-plan.md](sec15-dkg-plan.md) (§ "Estado: implementado").
-- **Cifrado del documento (AES-256):** existe `internal/cifrado` pero **no cableado** en el flujo.
+- **mTLS cliente↔backend:** hoy el gateway expone HTTP plano; mTLS efectivo requiere **Traefik** (planeado). El mTLS interno (NATS, PostgreSQL) sí es efectivo.
+- **Firma de grupo umbral (SEC-15/DKG):** **implementada** (k-de-n real) y validada con vectores Rust→Go. La ceremonia se ejecuta con `crates/ceremonia-dkg` y la clave de grupo resultante es el `TRIBUNAL_CLAVE_PUBLICA` que verifican validador y persistencia. **Límite:** la app de escritorio aún firma con una clave única; la firma umbral no está en el camino vivo del cliente.
+- **Cifrado del documento (AES-256):** existe `internal/cifrado` pero **no cableado**; el documento viaja y se publica en claro (el outbox local sí cifra en reposo).
+- **Identificación:** por identificador institucional (allowlist de dominios), sin contraseña/MFA — la autenticación fuerte es fase futura.
 - **Anti-replay:** ventana de 10 min implementada; **KV de NATS con TTL** pendiente.
-- **Portal web** y **notarización Trillian/OpenTimestamps:** planeados.
-- `cmd/ms-ingesta` y `cmd/ms-auditoria`: stubs vacíos.
+- **Almacenes del gateway** (padrón/roles/expedientes): en memoria, sembrados al arrancar; fallos y auditoría sí persisten en PostgreSQL.
+- **Notarización Trillian/OpenTimestamps:** planeada (el anclaje externo del ledger no está implementado).
+- `cmd/ms-ingesta`: stub vacío — la ingesta la absorbió el camino gateway→NATS (decisión de simplificación; el directorio se conserva por el reparto documental de dominios).

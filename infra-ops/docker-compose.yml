@@ -132,6 +132,13 @@ services:
       NATS_KEY: /etc/juez/certs/client/client.key
       GATEWAY_CLAVE_HMAC: ${GATEWAY_CLAVE_HMAC:-clave-hmac-dev}
       GATEWAY_PUERTO: "8080"
+      # Allowlist de dominios institucionales para /identificacion (vacío = sin
+      # restricción, solo desarrollo).
+      DOMINIOS_PERMITIDOS: ${DOMINIOS_PERMITIDOS:-}
+      # Gobernanza multifirma (SEC-30): claves públicas Ed25519 (hex, CSV) de los
+      # aprobadores y umbral m. Sin configurar, el endpoint responde 503.
+      GOBERNANZA_APROBADORES: ${GOBERNANZA_APROBADORES:-}
+      GOBERNANZA_UMBRAL: ${GOBERNANZA_UMBRAL:-0}
     volumes:
       - ./certs:/etc/juez/certs:ro
     ports:
@@ -183,6 +190,10 @@ services:
       MS_PERSISTENCIA_DSN: "postgres://fallos_app:${PG_FALLOS_APP_PASSWORD}@postgres-fallos:5432/fallos?sslmode=verify-full&sslrootcert=/etc/juez/certs/ca.crt&sslcert=/etc/juez/certs/client/client.crt&sslkey=/etc/juez/certs/client/client.key"
     volumes:
       - ./certs:/etc/juez/certs:ro
+    ports:
+      # API pública de consulta (GET /fallos, /clave-tribunal, /integridad): la
+      # verificación del portal corre EN EL NAVEGADOR, que consume este puerto.
+      - "8081:8081"
     networks:
       - nucleo
       - almacenamiento
@@ -217,6 +228,23 @@ services:
         condition: service_healthy
       postgres-auditoria:
         condition: service_healthy
+    restart: on-failure
+
+  portal:
+    build:
+      context: ../portal-consulta
+      dockerfile: Dockerfile
+      args:
+        # URL del backend de consulta VISTA DESDE EL NAVEGADOR del usuario (se
+        # inyecta en el bundle): en local es localhost; en un despliegue, la IP
+        # o dominio público de la máquina que expone el puerto 8081.
+        VITE_API_URL: ${PORTAL_API_URL:-http://localhost:8081}
+    image: juez-seguro/portal:dev
+    container_name: juez-portal
+    ports:
+      - "8090:80"
+    depends_on:
+      - persistencia
     restart: on-failure
 
 volumes:
