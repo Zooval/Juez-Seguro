@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"juezseguro/core/internal/crypto"
 	"juezseguro/core/internal/domain"
 )
 
@@ -135,6 +136,57 @@ func (r *RepositorioPostgres) Listar(ctx context.Context, limite int) ([]FalloAl
 		return nil, fmt.Errorf("persistencia: recorriendo fallos: %w", err)
 	}
 	return out, nil
+}
+
+// VerificarIntegridad recorre el ledger en orden de posición y, en una sola
+// pasada, recalcula el hash de cada documento contrastándolo con el original
+// (SEC-22) y comprueba la continuidad de la cadena (SEC-24). No muta la tabla
+// (append-only): produce un reporte con los fallos comprometidos.
+func (r *RepositorioPostgres) VerificarIntegridad(ctx context.Context) (ReporteIntegridad, error) {
+	filas, err := r.pool.Query(ctx,
+		`SELECT id, documento_cifrado, prueba_firma_grupo, hash_documento, posicion, hash_anterior, hash_bloque
+		 FROM fallos.fallos WHERE posicion IS NOT NULL ORDER BY posicion ASC`)
+	if err != nil {
+		return ReporteIntegridad{}, fmt.Errorf("persistencia: leyendo el ledger para integridad: %w", err)
+	}
+	defer filas.Close()
+
+	rep := ReporteIntegridad{CadenaIntegra: true}
+	var bloques []BloqueLedger
+	for filas.Next() {
+		var id string
+		var doc, prueba, hashDoc, hashAnt, hashBlo []byte
+		var posicion int64
+		if err := filas.Scan(&id, &doc, &prueba, &hashDoc, &posicion, &hashAnt, &hashBlo); err != nil {
+			return ReporteIntegridad{}, fmt.Errorf("persistencia: leyendo fallo para integridad: %w", err)
+		}
+		rep.Revisados++
+
+		var original [32]byte
+		copy(original[:], hashDoc)
+		if actual := crypto.HashDocumento(doc); actual != original {
+			rep.Comprometidos = append(rep.Comprometidos, Discrepancia{
+				ID:              id,
+				HashOriginal:    original,
+				HashRecalculado: actual,
+			})
+		}
+
+		var b BloqueLedger
+		b.Posicion = posicion
+		b.KeyImage = prueba
+		copy(b.HashDocumento[:], hashDoc)
+		copy(b.HashAnterior[:], hashAnt)
+		copy(b.HashBloque[:], hashBlo)
+		bloques = append(bloques, b)
+	}
+	if err := filas.Err(); err != nil {
+		return ReporteIntegridad{}, fmt.Errorf("persistencia: recorriendo el ledger para integridad: %w", err)
+	}
+	if err := VerificarCadena(bloques); err != nil {
+		rep.CadenaIntegra = false
+	}
+	return rep, nil
 }
 
 // VerificarLedger recorre todo el ledger en orden de posición y comprueba su

@@ -173,6 +173,65 @@ func TestLedgerDetectaAlteracionDeDBA(t *testing.T) {
 	}
 }
 
+// TestIntegridadDetectaDocumentoAlteradoDeDBA es la prueba estrella de SEC-22:
+// un DBA (superusuario) altera SOLO los bytes del documento de un fallo histórico,
+// sin tocar su hash. Como la cadena se encadena por hash (SEC-24), esa
+// manipulación NO rompe la cadena; la verificación periódica de integridad la
+// detecta al recalcular el hash del documento y contrastarlo con el original.
+func TestIntegridadDetectaDocumentoAlteradoDeDBA(t *testing.T) {
+	ctx := context.Background()
+	admin := conectarComo(t, cadenaAdmin)
+	defer admin.Close()
+	aplicarMigraciones(t, admin)
+	if _, err := admin.Exec(ctx, `TRUNCATE fallos.fallos`); err != nil {
+		t.Fatalf("limpiando tabla: %v", err)
+	}
+
+	app := conectarComo(t, cadenaApp)
+	defer app.Close()
+	repo := NuevoRepositorioPostgres(app)
+
+	for i := 1; i <= 3; i++ {
+		f := domain.Fallo{
+			ID:               fmt.Sprintf("intg-%d", i),
+			DocumentoCifrado: []byte(fmt.Sprintf("documento-%d", i)),
+			PruebaFirmaGrupo: []byte(fmt.Sprintf("firma-%d", i)),
+		}
+		if err := repo.Guardar(ctx, f); err != nil {
+			t.Fatalf("guardando %d: %v", i, err)
+		}
+	}
+
+	if rep, err := repo.VerificarIntegridad(ctx); err != nil || !rep.Integro() {
+		t.Fatalf("el ledger recién creado debería estar íntegro: rep=%+v err=%v", rep, err)
+	}
+
+	// El DBA altera solo el documento, dejando intacto hash_documento.
+	if _, err := admin.Exec(ctx,
+		`UPDATE fallos.fallos SET documento_cifrado = $1 WHERE id = $2`,
+		[]byte("documento-adulterado"), "intg-2"); err != nil {
+		t.Fatalf("simulando alteración del DBA: %v", err)
+	}
+
+	rep, err := repo.VerificarIntegridad(ctx)
+	if err != nil {
+		t.Fatalf("VerificarIntegridad: %v", err)
+	}
+	if rep.Integro() {
+		t.Fatal("la alteración del documento debió marcarse como comprometida (SEC-22)")
+	}
+	if len(rep.Comprometidos) != 1 || rep.Comprometidos[0].ID != "intg-2" {
+		t.Fatalf("comprometidos = %+v; se esperaba solo intg-2", rep.Comprometidos)
+	}
+	// La cadena sigue íntegra: SEC-24 por sí solo NO detecta este ataque.
+	if !rep.CadenaIntegra {
+		t.Fatal("la cadena no debería romperse por alterar solo el documento")
+	}
+	if err := repo.VerificarLedger(ctx); err != nil {
+		t.Fatalf("SEC-24 no debería fallar ante alteración solo del documento: %v", err)
+	}
+}
+
 // TestEsquemaSinColumnasDeIdentidad inspecciona las columnas reales de la tabla
 // y verifica que ninguna pueda contener identidad del juez emisor (SEC-12).
 func TestEsquemaSinColumnasDeIdentidad(t *testing.T) {

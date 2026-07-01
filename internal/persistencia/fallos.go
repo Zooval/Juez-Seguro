@@ -48,6 +48,10 @@ type RepositorioFallos interface {
 	// VerificarLedger recorre el ledger completo y comprueba la continuidad
 	// criptográfica de la cadena; devuelve ErrCadenaRota si fue alterado (SEC-24).
 	VerificarLedger(ctx context.Context) error
+	// VerificarIntegridad recalcula el hash de cada documento y lo contrasta con
+	// el original, y comprueba la cadena; devuelve un reporte con los fallos
+	// comprometidos (SEC-22). No muta nada: el ledger es append-only.
+	VerificarIntegridad(ctx context.Context) (ReporteIntegridad, error)
 }
 
 // hashDe calcula el hash de integridad del documento de un fallo.

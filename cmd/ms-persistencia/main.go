@@ -60,6 +60,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+
+	// SEC-22: verificación periódica de integridad. El intervalo es configurable
+	// (por defecto 1h); "0" o un valor inválido la deshabilitan.
+	arrancarVerificacionIntegridad(ctx, repo, intervaloIntegridad())
+
 	<-ctx.Done()
 
 	log.Println("ms-persistencia: apagando ordenadamente...")
@@ -115,4 +120,17 @@ func envODefault(clave, porDefecto string) string {
 		return v
 	}
 	return porDefecto
+}
+
+// intervaloIntegridad devuelve el periodo de la verificación de integridad
+// (SEC-22) desde MS_PERSISTENCIA_INTEGRIDAD_INTERVALO (formato time.Duration, p.
+// ej. "30m", "1h"). Por defecto 1h; un valor inválido o "0" la deshabilita.
+func intervaloIntegridad() time.Duration {
+	crudo := envODefault("MS_PERSISTENCIA_INTEGRIDAD_INTERVALO", "1h")
+	d, err := time.ParseDuration(crudo)
+	if err != nil {
+		log.Printf("ms-persistencia: MS_PERSISTENCIA_INTEGRIDAD_INTERVALO inválido (%q); verificación deshabilitada", crudo)
+		return 0
+	}
+	return d
 }
