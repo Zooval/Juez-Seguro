@@ -54,3 +54,4 @@ Thumbs.db
 *.exe
 infra-ops/certs/
 infra-ops/override-test.yml
+/sobre.json

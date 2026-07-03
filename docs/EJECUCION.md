@@ -58,7 +58,7 @@ cd "RAIZ\infra-ops"
 docker compose -f docker-compose.yml -f override-test.yml up -d --build
 docker compose -f docker-compose.yml -f override-test.yml ps   # todos Up / healthy
 ```
-Servicios que quedan arriba: `nats` (mTLS), `postgres-fallos`, `postgres-auditoria`, `gateway` (:8080), `validador`, `persistencia` (:8081, API pública de consulta), `auditoria` (registro aislado SEC-18/19/21) y `portal` (:8090, consulta pública con verificación Ed25519 en el navegador).
+Servicios que quedan arriba: `nats` (mTLS), `postgres-fallos`, `postgres-auditoria`, `gateway` (:8080), `validador`, `persistencia` (:8081, API pública de consulta), `auditoria` (registro aislado SEC-18/19/21), `portal` (:8090, consulta pública con verificación Ed25519 en el navegador) y `caddy` (borde TLS :80/:443 — en despliegue es la ÚNICA entrada pública: `https://<DOMINIO_PUBLICO>/` portal, `/api` gateway, `/consulta` persistencia; los puertos directos se cierran en el firewall).
 
 > Nota: `override-test.yml` solo remapea el **puerto host** de NATS a 24222 (Windows reserva el 4222). Internamente los servicios usan `nats:4222`. En Linux no hace falta.
 
@@ -107,9 +107,10 @@ docker compose -f docker-compose.yml -f override-test.yml down
 ## Puertos
 | Servicio | Host | Interno |
 |---|---|---|
-| Gateway (HTTP) | 8080 | 8080 |
-| Persistencia (API pública de consulta) | 8081 | 8081 |
-| Portal público (nginx) | 8090 | 80 |
+| **Caddy (borde TLS — única entrada pública en despliegue)** | 80 / 443 | 80 / 443 |
+| Gateway (HTTP) | 8080 (solo local; cerrado por NSG en la nube) | 8080 |
+| Persistencia (API pública de consulta) | 8081 (solo local; cerrado por NSG en la nube) | 8081 |
+| Portal público (nginx) | 8090 (solo local; cerrado por NSG en la nube) | 80 |
 | NATS (mTLS) | 24222 (con override) / 4222 | 4222 |
 | Postgres fallos | 5433 | 5432 |
 | Postgres auditoría | 5434 | 5432 |

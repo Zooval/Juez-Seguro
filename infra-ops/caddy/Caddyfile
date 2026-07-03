@@ -1,0 +1,36 @@
+# Borde TLS del sistema — Caddy termina HTTPS para TODAS las superficies web.
+#
+# Con un dominio público (DOMINIO_PUBLICO), Caddy obtiene y renueva solo el
+# certificado de Let's Encrypt (necesita los puertos 80 y 443 alcanzables).
+# Sin la variable (desarrollo local) sirve `localhost` con un certificado
+# interno autofirmado.
+#
+# Enrutamiento por prefijo (una sola origin => sin CORS entre superficies):
+#   /api/*      → gateway (identificación, fallos, expedientes, gobernanza)
+#   /consulta/* → ms-persistencia (API pública de consulta del portal)
+#   /*          → portal público
+{$DOMINIO_PUBLICO:localhost} {
+	encode gzip
+
+	header {
+		# HTTPS siempre (el navegador recordará usar TLS un año).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		# Caddy no delata su versión.
+		-Server
+	}
+
+	handle_path /api/* {
+		reverse_proxy gateway:8080
+	}
+
+	handle_path /consulta/* {
+		reverse_proxy persistencia:8081
+	}
+
+	handle {
+		reverse_proxy portal:80
+	}
+}

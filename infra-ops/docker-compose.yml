@@ -243,14 +243,45 @@ services:
     container_name: juez-portal
     ports:
       - "8090:80"
+    networks:
+      - nucleo
     depends_on:
       - persistencia
+    restart: on-failure
+
+  # Borde TLS: única entrada pública en producción (80/443). Obtiene el
+  # certificado de Let's Encrypt automáticamente para DOMINIO_PUBLICO y enruta
+  # /api → gateway, /consulta → persistencia, / → portal (ver caddy/Caddyfile).
+  # En despliegue, los puertos directos 8080/8081/8090 se cierran en el firewall
+  # (NSG): todo el tráfico externo entra por aquí.
+  caddy:
+    image: caddy:2-alpine
+    container_name: juez-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO_PUBLICO: ${DOMINIO_PUBLICO:-localhost}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - nucleo
+    depends_on:
+      - gateway
+      - persistencia
+      - portal
     restart: on-failure
 
 volumes:
   nats-data:
   pg-fallos-data:
   pg-auditoria-data:
+  # Certificados y estado de Caddy: persistir /data evita re-pedir el
+  # certificado a Let's Encrypt en cada arranque (tiene límites de emisión).
+  caddy-data:
+  caddy-config:
 
 # Redes separadas: ningún servicio de "almacenamiento" comparte segmento con
 # "nucleo". Los microservicios que se añadan luego se unirán a ambas según
