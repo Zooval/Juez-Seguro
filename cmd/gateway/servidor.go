@@ -15,6 +15,7 @@ import (
 	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/gobernanza"
 	"juezseguro/core/internal/identidad"
+	"juezseguro/core/internal/oidc"
 	"juezseguro/core/internal/sesion"
 	"juezseguro/core/internal/transito"
 )
@@ -67,7 +68,12 @@ type Servidor struct {
 	// politicaGobernanza guarda la política multifirma de cambios críticos (SEC-30);
 	// nil deshabilita POST /gobernanza/cambio-critico (503).
 	politicaGobernanza *gobernanza.Politica
-	fuenteSorteo       expedientes.FuenteAleatoria // por defecto FuenteCripto
+	// oidc habilita el login institucional OpenID Connect (Entra ID); nil
+	// deshabilita /oauth/* (503). oidcRutaExito es la ruta relativa a la que se
+	// redirige tras el login con la sesión en el fragmento.
+	oidc          *oidc.Autenticador
+	oidcRutaExito string
+	fuenteSorteo  expedientes.FuenteAleatoria // por defecto FuenteCripto
 	// dominiosPermitidos restringe la identificación a cuentas institucionales
 	// (allowlist por dominio de correo). Vacío = sin restricción (desarrollo).
 	dominiosPermitidos []string
@@ -123,6 +129,17 @@ func (s *Servidor) ConGobernanza(p gobernanza.Politica) *Servidor {
 	return s
 }
 
+// ConOIDC habilita el login institucional OpenID Connect. rutaExito debe ser una
+// ruta relativa del propio sitio (anti open-redirect); si no lo es, se usa "/".
+func (s *Servidor) ConOIDC(a *oidc.Autenticador, rutaExito string) *Servidor {
+	s.oidc = a
+	if !rutaExitoValida(rutaExito) {
+		rutaExito = "/"
+	}
+	s.oidcRutaExito = rutaExito
+	return s
+}
+
 // ConFuenteSorteo sustituye la fuente de aleatoriedad del sorteo (para pruebas
 // deterministas).
 func (s *Servidor) ConFuenteSorteo(f expedientes.FuenteAleatoria) *Servidor {
@@ -171,6 +188,8 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
 	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
 	mux.HandleFunc("POST /gobernanza/cambio-critico", s.cambioCritico)
+	mux.HandleFunc("GET /oauth/login", s.oauthLogin)
+	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
 	return conDepuracion(mux)
 }
 

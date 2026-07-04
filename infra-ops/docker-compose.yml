@@ -139,6 +139,13 @@ services:
       # aprobadores y umbral m. Sin configurar, el endpoint responde 503.
       GOBERNANZA_APROBADORES: ${GOBERNANZA_APROBADORES:-}
       GOBERNANZA_UMBRAL: ${GOBERNANZA_UMBRAL:-0}
+      # Login institucional OIDC (Entra ID). Sin configurar, /oauth/* responde
+      # 503 y sigue la identificación clásica.
+      OIDC_TENANT_ID: ${OIDC_TENANT_ID:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
+      OIDC_RUTA_EXITO: ${OIDC_RUTA_EXITO:-/}
     volumes:
       - ./certs:/etc/juez/certs:ro
     ports:
