@@ -24,6 +24,7 @@ import (
 	"juezseguro/core/internal/gobernanza"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/mensajeria"
+	"juezseguro/core/internal/oidc"
 	"juezseguro/core/internal/sesion"
 )
 
@@ -57,6 +58,10 @@ func main() {
 	if pol, ok := politicaGobernanzaDesdeEnv(); ok {
 		servidor.ConGobernanza(pol)
 		log.Printf("gateway: gobernanza multifirma activa (umbral %d)", pol.Umbral())
+	}
+	if auth, ok := oidcDesdeEnv(); ok {
+		servidor.ConOIDC(auth, envODefault("OIDC_RUTA_EXITO", "/"))
+		log.Println("gateway: login institucional OIDC activo")
 	}
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
@@ -237,4 +242,46 @@ func politicaGobernanzaDesdeEnv() (gobernanza.Politica, bool) {
 		return gobernanza.Politica{}, false
 	}
 	return pol, true
+}
+
+// oidcDesdeEnv construye el login institucional OIDC desde el entorno:
+// OIDC_TENANT_ID (o OIDC_EMISOR para otro IdP), OIDC_CLIENT_ID,
+// OIDC_CLIENT_SECRET y OIDC_REDIRECT_URL. Si falta configuración, el login
+// OIDC queda deshabilitado (los endpoints /oauth/* responden 503) y se
+// mantiene la identificación clásica. El descubrimiento del proveedor exige
+// red al arrancar; si falla, se deshabilita con aviso en el log.
+func oidcDesdeEnv() (*oidc.Autenticador, bool) {
+	clientID := strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID"))
+	if clientID == "" {
+		return nil, false
+	}
+	emisor := strings.TrimSpace(os.Getenv("OIDC_EMISOR"))
+	if emisor == "" {
+		tenant := strings.TrimSpace(os.Getenv("OIDC_TENANT_ID"))
+		if tenant == "" {
+			log.Println("gateway: falta OIDC_TENANT_ID u OIDC_EMISOR; login OIDC deshabilitado")
+			return nil, false
+		}
+		emisor = "https://login.microsoftonline.com/" + tenant + "/v2.0"
+	}
+	secreto := os.Getenv("OIDC_CLIENT_SECRET")
+	redirect := strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URL"))
+	if secreto == "" || redirect == "" {
+		log.Println("gateway: faltan OIDC_CLIENT_SECRET u OIDC_REDIRECT_URL; login OIDC deshabilitado")
+		return nil, false
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	auth, err := oidc.NuevoAutenticador(ctx, oidc.Config{
+		Emisor:       emisor,
+		ClientID:     clientID,
+		ClientSecret: secreto,
+		RedirectURL:  redirect,
+	})
+	if err != nil {
+		log.Printf("gateway: no se pudo descubrir el proveedor OIDC (%v); login OIDC deshabilitado", err)
+		return nil, false
+	}
+	return auth, true
 }
