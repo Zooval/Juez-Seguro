@@ -1,0 +1,249 @@
+:root {
+  --navy: #0f2747;
+  --navy-2: #16355f;
+  --azul: #2f6fb0;
+  --azul-claro: #eaf1f8;
+  --gris: #5b6b7f;
+  --linea: #dbe3ec;
+  --fondo: #f5f7fa;
+  --ok: #1f7a4d;
+  --error: #b23a48;
+  --texto: #1b2733;
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--texto);
+  background: var(--fondo);
+}
+
+.barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.5rem;
+  background: var(--navy);
+  color: #fff;
+}
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+.marca .logo {
+  font-size: 1.5rem;
+}
+.marca small {
+  display: block;
+  color: #b9c9dd;
+  font-size: 0.78rem;
+}
+.marca-der {
+  color: #9db4d0;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+}
+.sesion {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 0.9rem;
+}
+.chip {
+  background: var(--azul);
+  color: #fff;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+
+main {
+  max-width: 900px;
+  margin: 1.8rem auto;
+  padding: 0 1.2rem;
+  display: grid;
+  gap: 1.2rem;
+}
+
+.tarjeta {
+  background: #fff;
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+  padding: 1.4rem 1.5rem;
+}
+.tarjeta h2 {
+  margin: 0 0 0.4rem;
+  color: var(--navy);
+  font-size: 1.15rem;
+}
+.ayuda {
+  color: var(--gris);
+  font-size: 0.9rem;
+  margin: 0.2rem 0 1rem;
+}
+.nota {
+  color: var(--gris);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
+.campo {
+  display: grid;
+  gap: 0.3rem;
+  margin-bottom: 0.9rem;
+}
+.campo span {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--navy-2);
+}
+.input {
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  font-size: 0.95rem;
+  font-family: inherit;
+}
+.input:focus {
+  outline: 2px solid var(--azul);
+  border-color: var(--azul);
+}
+.area {
+  resize: vertical;
+}
+.fila-doble {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+}
+
+.btn {
+  background: var(--azul);
+  color: #fff;
+  border: none;
+  padding: 0.65rem 1.2rem;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--navy-2);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn-grande {
+  padding: 0.8rem 1.6rem;
+  font-size: 1.05rem;
+}
+.btn-plano {
+  background: transparent;
+  border: 1px solid var(--azul);
+  color: var(--azul);
+  padding: 0.4rem 0.9rem;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.btn-plano:hover {
+  background: var(--azul-claro);
+}
+
+.login {
+  background: #fff;
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+  padding: 2.4rem;
+  text-align: center;
+}
+.login h1 {
+  color: var(--navy);
+  margin-top: 0;
+}
+
+.aviso {
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  margin-bottom: 0.8rem;
+  font-size: 0.9rem;
+}
+.aviso-ok {
+  background: #e5f3ec;
+  color: var(--ok);
+}
+.aviso-error {
+  background: #f7e7e9;
+  color: var(--error);
+}
+
+.lista,
+.detalle {
+  display: grid;
+  gap: 0.6rem;
+}
+.fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+}
+.dato {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--linea);
+}
+.etiqueta {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gris);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pruebas {
+  margin: 0.2rem 0 0;
+  padding-left: 1.1rem;
+}
+.vacio,
+.cargando {
+  color: var(--gris);
+  font-style: italic;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  margin-top: 0.8rem;
+}
+.tabla th,
+.tabla td {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--linea);
+}
+.tabla th {
+  color: var(--navy);
+  background: var(--azul-claro);
+}
+
+.pie {
+  text-align: center;
+  color: var(--gris);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  padding: 2rem 1rem;
+}

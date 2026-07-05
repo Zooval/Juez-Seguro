@@ -35,6 +35,29 @@ func (s *Servidor) verificarSesionYRol(w http.ResponseWriter, tok tokenSesion) (
 	return tok.Sujeto, rol, true
 }
 
+type peticionPerfil struct {
+	Sesion tokenSesion `json:"sesion"`
+}
+
+// miPerfil devuelve el sujeto y el rol de la sesión (para que la superficie web
+// muestre la consola del rol). No revela nada que la sesión no sepa ya de sí
+// misma; una sesión inválida o sin rol se deniega igual que en el resto.
+func (s *Servidor) miPerfil(w http.ResponseWriter, r *http.Request) {
+	var pet peticionPerfil
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	sujeto, rol, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	responderJSON(w, http.StatusOK, map[string]string{
+		"sujeto": sujeto,
+		"rol":    string(rol),
+	})
+}
+
 type peticionCrearExpediente struct {
 	Sesion    tokenSesion `json:"sesion"`
 	Numero    string      `json:"numero"`

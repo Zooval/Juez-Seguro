@@ -30,6 +30,15 @@
 		reverse_proxy persistencia:8081
 	}
 
+	# Consola institucional por rol (login OIDC). El bundle usa base /app/; se
+	# quita el prefijo para que nginx sirva los assets desde su raíz.
+	handle /app {
+		redir /app/ 308
+	}
+	handle_path /app/* {
+		reverse_proxy consola:80
+	}
+
 	handle {
 		reverse_proxy portal:80
 	}

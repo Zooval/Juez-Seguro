@@ -68,6 +68,13 @@ func main() {
 		servidor.ConOIDC(auth, envODefault("OIDC_RUTA_EXITO", "/"))
 		log.Println("gateway: login institucional OIDC activo")
 	}
+	// Endurecimiento: en producción, con OIDC operativo, se deshabilita la
+	// identificación clásica (solo-identificador, sin secreto) para cerrar la vía
+	// de suplantación. Por defecto queda habilitada (desarrollo y bootstrap).
+	if !identificacionClasicaHabilitada() {
+		servidor.ConIdentificacionClasica(false)
+		log.Println("gateway: identificación clásica DESHABILITADA (solo OIDC)")
+	}
 	if cierre := conectarNats(servidor); cierre != nil {
 		defer cierre()
 	}
@@ -147,6 +154,16 @@ func sembrarGenesis(alta AltaCuentas, roles acceso.AlmacenRoles, gestion Gestion
 	alta.Registrar("admin@epn.edu.ec")
 	roles.AsignarRol("admin@epn.edu.ec", acceso.RolAdministrador)
 
+	// Administradores REALES de génesis (correos institucionales de Entra) para
+	// que el login OIDC funcione desde el primer arranque, tomados de
+	// GATEWAY_ADMIN_GENESIS (CSV). Sin esta variable, solo queda el admin de demo
+	// (que no tiene buzón real y no sirve para OIDC).
+	for _, correo := range adminsGenesis() {
+		alta.Registrar(correo)
+		roles.AsignarRol(correo, acceso.RolAdministrador)
+		log.Printf("gateway: administrador de génesis: %s", correo)
+	}
+
 	// Secretaría (asigna causas; no juzga).
 	alta.Registrar("secretario@epn.edu.ec")
 	roles.AsignarRol("secretario@epn.edu.ec", acceso.RolSecretario)
@@ -220,6 +237,31 @@ func conectarNats(servidor *Servidor) func() {
 	servidor.ConPublicador(flujo, contracts.AsuntoEntrada)
 	log.Println("gateway: conectado a NATS; emisión de fallos habilitada")
 	return func() { _ = conn.Cerrar() }
+}
+
+// adminsGenesis lee GATEWAY_ADMIN_GENESIS (correos separados por coma) que se
+// siembran como administradores en el arranque inicial del Padrón.
+func adminsGenesis() []string {
+	v := strings.TrimSpace(os.Getenv("GATEWAY_ADMIN_GENESIS"))
+	if v == "" {
+		return nil
+	}
+	var correos []string
+	for _, c := range strings.Split(v, ",") {
+		if t := strings.TrimSpace(c); t != "" {
+			correos = append(correos, t)
+		}
+	}
+	return correos
+}
+
+// identificacionClasicaHabilitada indica si el endpoint /identificacion (solo
+// identificador, sin secreto) sigue activo. Por defecto sí (desarrollo y
+// bootstrap); en producción se pone GATEWAY_IDENTIFICACION_CLASICA=false para
+// forzar el login OIDC y cerrar la vía de suplantación.
+func identificacionClasicaHabilitada() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("GATEWAY_IDENTIFICACION_CLASICA")))
+	return v != "false" && v != "0" && v != "no"
 }
 
 func requerirEnv(clave string) string {

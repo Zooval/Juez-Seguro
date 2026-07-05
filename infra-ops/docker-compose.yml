@@ -190,6 +190,9 @@ services:
       # Allowlist de dominios institucionales para /identificacion (vacío = sin
       # restricción, solo desarrollo).
       DOMINIOS_PERMITIDOS: ${DOMINIOS_PERMITIDOS:-}
+      # Administradores reales de génesis (OIDC) y endurecimiento del login clásico.
+      GATEWAY_ADMIN_GENESIS: ${GATEWAY_ADMIN_GENESIS:-}
+      GATEWAY_IDENTIFICACION_CLASICA: ${GATEWAY_IDENTIFICACION_CLASICA:-true}
       # Gobernanza multifirma (SEC-30): claves públicas Ed25519 (hex, CSV) de los
       # aprobadores y umbral m. Sin configurar, el endpoint responde 503.
       GOBERNANZA_APROBADORES: ${GOBERNANZA_APROBADORES:-}
@@ -318,6 +321,26 @@ services:
       - persistencia
     restart: unless-stopped
 
+  # Consola institucional por rol (admin, secretaría, juez, auditor). Login OIDC
+  # y provisioning por UI; servida bajo /app por el borde TLS.
+  consola:
+    build:
+      context: ../consola-web
+      dockerfile: Dockerfile
+      args:
+        # El gateway visto desde el navegador. Por defecto misma origin en /api
+        # (el borde enruta /api al gateway); en local sin Caddy, http://localhost:8080.
+        VITE_API_URL: ${CONSOLA_API_URL:-/api}
+    image: juez-seguro/consola:dev
+    container_name: juez-consola
+    ports:
+      - "8091:80"
+    networks:
+      - nucleo
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
   # Borde TLS: única entrada pública en producción (80/443). Obtiene el
   # certificado de Let's Encrypt automáticamente para DOMINIO_PUBLICO y enruta
   # /api → gateway, /consulta → persistencia, / → portal (ver caddy/Caddyfile).
@@ -341,6 +364,7 @@ services:
       - gateway
       - persistencia
       - portal
+      - consola
     restart: unless-stopped
 
 volumes:
