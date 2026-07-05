@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
 	"juezseguro/core/internal/contracts"
@@ -32,28 +34,31 @@ func main() {
 	clave := requerirEnv("GATEWAY_CLAVE_HMAC")
 	puerto := envODefault("GATEWAY_PUERTO", "8080")
 
-	padron := &padronMemoria{}
 	nonces := &noncesMemoria{}
-	roles := &rolesMemoria{}
 	// Registro de auditoría consultable (SEC-20): los eventos de sesión y los
 	// bloqueos se vuelcan aquí (además del log) para que el auditor los consulte.
 	registro := auditoria.NuevoRegistroMemoria()
 	sink := sinkAuditoria{registro: registro}
-	expedientesStore := &expedientesMemoria{}
-	sembrarDesarrollo(padron, roles, expedientesStore)
 
-	identificador := identidad.NuevoServicio(padron)
+	// Almacenes del Padrón (cuentas/roles/expedientes): PostgreSQL persistente si
+	// GATEWAY_PADRON_DSN está configurado; en memoria (solo desarrollo) si no.
+	repoPadron, altaCuentas, almacenRoles, almacenExp, gestionExp, cierrePadron := almacenesDesdeEnv()
+	if cierrePadron != nil {
+		defer cierrePadron()
+	}
+
+	identificador := identidad.NuevoServicio(repoPadron)
 	autenticador := sesion.NuevoAutenticador([]byte(clave), nonces, sink)
 	control := acceso.NuevoControlIntentos(time.Now, sink)
 	// Gestor de roles con traza de auditoría: el administrador asigna roles y cada
 	// cambio queda registrado (RF-01 criterio 3).
-	gestorRoles := acceso.NuevoGestorRoles(roles, sink)
+	gestorRoles := acceso.NuevoGestorRoles(almacenRoles, sink)
 
-	servidor := NuevoServidor(identificador, autenticador, control, roles).
+	servidor := NuevoServidor(identificador, autenticador, control, almacenRoles).
 		ConAuditoria(registro).
-		ConExpedientes(expedientesStore).
-		ConGestionExpedientes(expedientesStore).
-		ConProvisioning(padron, gestorRoles).
+		ConExpedientes(almacenExp).
+		ConGestionExpedientes(gestionExp).
+		ConProvisioning(altaCuentas, gestorRoles).
 		ConDominios(dominiosPermitidos())
 	if pol, ok := politicaGobernanzaDesdeEnv(); ok {
 		servidor.ConGobernanza(pol)
@@ -92,38 +97,78 @@ func main() {
 	}
 }
 
-// sembrarDesarrollo siembra el bootstrap de demo: el Administrador raíz (ancla de
-// confianza del génesis) y un conjunto de cuentas con separación de funciones,
-// para poder recorrer el flujo completo en tiempo real. En producción esto viene
-// del Padrón real y de la ceremonia de provisioning.
-func sembrarDesarrollo(p *padronMemoria, r *rolesMemoria, e *expedientesMemoria) {
+// almacenesDesdeEnv arma los almacenes del Padrón. Con GATEWAY_PADRON_DSN
+// configurado usa PostgreSQL (persistente: el provisioning sobrevive a los
+// reinicios) y siembra el génesis SOLO si el Padrón está vacío. Sin la
+// variable, cae a memoria (solo desarrollo) con el génesis siempre sembrado.
+// Si la base está configurada pero no responde, el gateway NO arranca (falla
+// cerrado: degradar en silencio a memoria sería una regresión de seguridad).
+func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, acceso.AlmacenRoles, AlmacenExpedientes, GestionExpedientes, func()) {
+	dsn := strings.TrimSpace(os.Getenv("GATEWAY_PADRON_DSN"))
+	if dsn == "" {
+		p := &padronMemoria{}
+		r := &rolesMemoria{}
+		e := &expedientesMemoria{}
+		sembrarGenesis(p, r, e)
+		log.Println("gateway: padrón EN MEMORIA (solo desarrollo): las cuentas se pierden al reiniciar")
+		return p, p, r, e, e, nil
+	}
+
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		log.Fatalf("gateway: DSN del padrón inválido: %v", err)
+	}
+	p := nuevoPadronPG(pool)
+	r := nuevoRolesPG(pool)
+	e := nuevoExpedientesPG(pool)
+
+	vacio, err := p.Vacio()
+	if err != nil {
+		log.Fatalf("gateway: el padrón persistente no responde: %v", err)
+	}
+	if vacio {
+		sembrarGenesis(p, r, e)
+		log.Println("gateway: padrón persistente vacío; génesis sembrado (admin raíz y cuentas de arranque)")
+	} else {
+		log.Println("gateway: padrón persistente (PostgreSQL); las cuentas provisionadas se conservan")
+	}
+	return p, p, r, e, e, pool.Close
+}
+
+// sembrarGenesis siembra el arranque del sistema: el Administrador raíz (ancla
+// de confianza) y un conjunto inicial de cuentas con separación de funciones.
+// Sobre el Padrón persistente corre UNA sola vez (solo si está vacío); después,
+// las altas van por el provisioning del administrador (POST /usuarios), que
+// queda auditado.
+func sembrarGenesis(alta AltaCuentas, roles acceso.AlmacenRoles, gestion GestionExpedientes) {
 	// Cuentas institucionales (dominio @epn.edu.ec, coherente con la allowlist
 	// DOMINIOS_PERMITIDOS y con el login del cliente).
 	// Génesis: el Administrador raíz. A partir de él se provisiona el resto.
-	p.registrar("admin@epn.edu.ec")
-	r.AsignarRol("admin@epn.edu.ec", acceso.RolAdministrador)
+	alta.Registrar("admin@epn.edu.ec")
+	roles.AsignarRol("admin@epn.edu.ec", acceso.RolAdministrador)
 
 	// Secretaría (asigna causas; no juzga).
-	p.registrar("secretario@epn.edu.ec")
-	r.AsignarRol("secretario@epn.edu.ec", acceso.RolSecretario)
+	alta.Registrar("secretario@epn.edu.ec")
+	roles.AsignarRol("secretario@epn.edu.ec", acceso.RolSecretario)
 
 	// Jueces con distinto nivel de habilitación (candidatos del sorteo).
-	p.registrar("m.andrade@epn.edu.ec")
-	r.AsignarRol("m.andrade@epn.edu.ec", acceso.RolJuez)
-	e.registrarJuez("m.andrade@epn.edu.ec", expedientes.NivelReservado)
+	alta.Registrar("m.andrade@epn.edu.ec")
+	roles.AsignarRol("m.andrade@epn.edu.ec", acceso.RolJuez)
+	gestion.RegistrarJuez("m.andrade@epn.edu.ec", expedientes.NivelReservado)
 
-	p.registrar("j.torres@epn.edu.ec")
-	r.AsignarRol("j.torres@epn.edu.ec", acceso.RolJuez)
-	e.registrarJuez("j.torres@epn.edu.ec", expedientes.NivelSecreto)
+	alta.Registrar("j.torres@epn.edu.ec")
+	roles.AsignarRol("j.torres@epn.edu.ec", acceso.RolJuez)
+	gestion.RegistrarJuez("j.torres@epn.edu.ec", expedientes.NivelSecreto)
 
 	// Auditores (n=3): quórum para la revelación por umbral (SEC-15).
 	for _, a := range []string{"auditor.uno@epn.edu.ec", "auditor.dos@epn.edu.ec", "auditor.tres@epn.edu.ec"} {
-		p.registrar(a)
-		r.AsignarRol(a, acceso.RolAuditor)
+		alta.Registrar(a)
+		roles.AsignarRol(a, acceso.RolAuditor)
 	}
 
-	// Causas de ejemplo ya asignadas (las nuevas se crean por sorteo vía API).
-	e.registrarExpediente(expedientes.Expediente{
+	// Causa de ejemplo ya asignada (las nuevas se crean por sorteo vía API). Si
+	// ya existe (re-arranque contra un padrón sembrado), se ignora.
+	_ = gestion.Crear(expedientes.Expediente{
 		ID:     "EXP-042",
 		Numero: "2026-00042",
 		Tipo:   "penal",

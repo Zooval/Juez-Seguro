@@ -114,6 +114,7 @@ docker compose -f docker-compose.yml -f override-test.yml down
 | NATS (mTLS) | 24222 (con override) / 4222 | 4222 |
 | Postgres fallos | 5433 | 5432 |
 | Postgres auditoría | 5434 | 5432 |
+| Postgres padrón (cuentas/roles/expedientes persistentes) | 5435 | 5432 |
 
 ## Solución de problemas
 - **El cliente no compila (OpenSSL):** falta el bloque de entorno (PATH + `CARGO_TARGET_DIR` sin espacios).

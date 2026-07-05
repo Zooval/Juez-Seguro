@@ -94,6 +94,7 @@ Write-Host "== Certificados de servidor =="
 New-Cert -Nombre 'nats' -Tipo server
 New-Cert -Nombre 'postgres-fallos' -Tipo server
 New-Cert -Nombre 'postgres-auditoria' -Tipo server
+New-Cert -Nombre 'postgres-padron' -Tipo server
 
 Write-Host "== Certificado de cliente =="
 New-Cert -Nombre 'client' -Tipo client
