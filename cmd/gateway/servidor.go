@@ -77,11 +77,30 @@ type Servidor struct {
 	// dominiosPermitidos restringe la identificación a cuentas institucionales
 	// (allowlist por dominio de correo). Vacío = sin restricción (desarrollo).
 	dominiosPermitidos []string
+	// identificacionClasica habilita el endpoint /identificacion (solo
+	// identificador, sin secreto). En producción se apaga para forzar OIDC.
+	identificacionClasica bool
 }
 
-// NuevoServidor arma el gateway con sus dependencias.
+// NuevoServidor arma el gateway con sus dependencias. La identificación clásica
+// queda habilitada por defecto (desarrollo y bootstrap); se apaga con
+// ConIdentificacionClasica(false).
 func NuevoServidor(id *identidad.Servicio, auth *sesion.Autenticador, control *acceso.ControlIntentos, roles acceso.AlmacenRoles) *Servidor {
-	return &Servidor{identificador: id, autenticador: auth, control: control, almacenRoles: roles}
+	return &Servidor{
+		identificador:         id,
+		autenticador:          auth,
+		control:               control,
+		almacenRoles:          roles,
+		identificacionClasica: true,
+	}
+}
+
+// ConIdentificacionClasica habilita o deshabilita el endpoint /identificacion
+// (login solo-identificador, sin secreto). En producción, con OIDC operativo, se
+// deshabilita para cerrar la vía de suplantación de cuentas conocidas.
+func (s *Servidor) ConIdentificacionClasica(habilitada bool) *Servidor {
+	s.identificacionClasica = habilitada
+	return s
 }
 
 // ConPublicador habilita la emisión de fallos encolándolos en el asunto dado.
@@ -190,6 +209,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /gobernanza/cambio-critico", s.cambioCritico)
 	mux.HandleFunc("GET /oauth/login", s.oauthLogin)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
+	mux.HandleFunc("POST /mi-perfil", s.miPerfil)
 	return conDepuracion(mux)
 }
 
@@ -450,6 +470,12 @@ type tokenSesion struct {
 // (SEC-05) y sin revelar si la cuenta existe (SEC-02). Si la identidad es válida,
 // emite una credencial de sesión firmada (SEC-04).
 func (s *Servidor) identificar(w http.ResponseWriter, r *http.Request) {
+	// Endurecimiento: si la identificación clásica está deshabilitada (producción
+	// con OIDC), este camino no existe para el cliente.
+	if !s.identificacionClasica {
+		responderError(w, http.StatusNotFound, "no disponible")
+		return
+	}
 	var pet peticionIdentificacion
 	if err := decodificar(w, r, &pet); err != nil {
 		responderError(w, http.StatusBadRequest, "petición inválida")
