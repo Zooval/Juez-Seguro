@@ -52,6 +52,7 @@ Thumbs.db
 
 # Artefactos locales de desarrollo
 *.exe
+*.zip
 infra-ops/certs/
 infra-ops/override-test.yml
 /sobre.json

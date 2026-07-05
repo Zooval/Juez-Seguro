@@ -33,6 +33,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    restart: unless-stopped
 
   postgres-fallos:
     image: postgres:18
@@ -61,7 +62,13 @@ services:
       - "5433:5432"
     volumes:
       - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      # Init (esquema + rol) y luego las migraciones del dominio, en orden. El
+      # entrypoint de Postgres las corre con psql SOLO en el primer arranque
+      # (volumen vacío): un despliegue nuevo queda con las tablas listas sin
+      # pasos manuales. En un volumen ya inicializado no se re-ejecutan.
       - ./postgres/init-fallos.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/migrations/0001_fallos.sql:/docker-entrypoint-initdb.d/02-fallos.sql:ro
+      - ./postgres/migrations/0002_ledger.sql:/docker-entrypoint-initdb.d/03-ledger.sql:ro
       - ./certs/ca.crt:/run/certs/ca.crt:ro
       - ./certs/postgres-fallos/server.crt:/run/certs/server.crt:ro
       - ./certs/postgres-fallos/server.key:/run/certs/server.key:ro
@@ -73,6 +80,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    restart: unless-stopped
 
   postgres-auditoria:
     image: postgres:18
@@ -98,7 +106,13 @@ services:
       - "5434:5432"
     volumes:
       - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      # Init (esquema + rol) y luego las migraciones de auditoría en orden:
+      # tabla (0003), triggers de inmutabilidad SEC-21 (0004) e identidad cifrada
+      # SEC-19 (0005). Solo en el primer arranque del volumen.
       - ./postgres/init-auditoria.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/migrations/0003_auditoria.sql:/docker-entrypoint-initdb.d/02-auditoria.sql:ro
+      - ./postgres/migrations/0004_auditoria_inmutable.sql:/docker-entrypoint-initdb.d/03-inmutable.sql:ro
+      - ./postgres/migrations/0005_auditoria_identidad.sql:/docker-entrypoint-initdb.d/04-identidad.sql:ro
       - ./certs/ca.crt:/run/certs/ca.crt:ro
       - ./certs/postgres-auditoria/server.crt:/run/certs/server.crt:ro
       - ./certs/postgres-auditoria/server.key:/run/certs/server.key:ro
@@ -110,6 +124,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    restart: unless-stopped
 
   # --- Microservicios del backend (contenerizados) ---------------------------
   # Comparten la imagen del Dockerfile raíz, parametrizada por SERVICIO. Se
@@ -155,7 +170,7 @@ services:
     depends_on:
       nats:
         condition: service_healthy
-    restart: on-failure
+    restart: unless-stopped
 
   validador:
     build:
@@ -178,7 +193,7 @@ services:
     depends_on:
       nats:
         condition: service_healthy
-    restart: on-failure
+    restart: unless-stopped
 
   persistencia:
     build:
@@ -209,7 +224,7 @@ services:
         condition: service_healthy
       postgres-fallos:
         condition: service_healthy
-    restart: on-failure
+    restart: unless-stopped
 
   auditoria:
     build:
@@ -235,7 +250,7 @@ services:
         condition: service_healthy
       postgres-auditoria:
         condition: service_healthy
-    restart: on-failure
+    restart: unless-stopped
 
   portal:
     build:
@@ -254,7 +269,7 @@ services:
       - nucleo
     depends_on:
       - persistencia
-    restart: on-failure
+    restart: unless-stopped
 
   # Borde TLS: única entrada pública en producción (80/443). Obtiene el
   # certificado de Let's Encrypt automáticamente para DOMINIO_PUBLICO y enruta
@@ -279,7 +294,7 @@ services:
       - gateway
       - persistencia
       - portal
-    restart: on-failure
+    restart: unless-stopped
 
 volumes:
   nats-data:
