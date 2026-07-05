@@ -1,0 +1,29 @@
+# Configuración de cargo-audit para el cliente de escritorio.
+#
+# Se ignoran DOS advisories de forma consciente y justificada (no se ocultan):
+#
+#   RUSTSEC-2026-0194 y RUSTSEC-2026-0195 — quick-xml 0.39.4 (DoS: tiempo
+#   cuadrático y asignación ilimitada de memoria al parsear XML malicioso).
+#
+# Justificación:
+#   * quick-xml entra SOLO de forma transitiva por `plist` -> `tauri-utils`, que
+#     Tauri usa en TIEMPO DE COMPILACIÓN para leer el Info.plist / configuración
+#     del propio desarrollador. NUNCA parsea XML controlado por un atacante en
+#     tiempo de ejecución, por lo que el vector de DoS no es alcanzable en este
+#     producto.
+#   * No existe una versión parcheada compatible por semver: el arreglo está en
+#     quick-xml 0.40, detrás de un bump mayor de plist/tauri-utils que aún no
+#     libera Tauri. `cargo update -p quick-xml` no puede avanzarlo.
+#
+# Acción pendiente: retirar estas exclusiones cuando Tauri actualice su árbol de
+# dependencias a quick-xml >= 0.40 (revisar en cada bump de Tauri).
+#
+# Los ~19 "warnings" restantes (atk/gdk/gtk/glib sin mantenimiento) son
+# informativos y no fallan el pipeline; corresponden a los bindings GTK3 de la
+# GUI, ajenos al camino criptográfico.
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
