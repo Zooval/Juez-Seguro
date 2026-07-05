@@ -126,6 +126,46 @@ services:
       retries: 5
     restart: unless-stopped
 
+  postgres-padron:
+    image: postgres:18
+    container_name: juez-pg-padron
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        install -D -o postgres -g postgres -m 0600 /run/certs/server.key /var/lib/postgresql-tls/server.key
+        install -D -o postgres -g postgres -m 0644 /run/certs/server.crt /var/lib/postgresql-tls/server.crt
+        install -D -o postgres -g postgres -m 0644 /run/certs/ca.crt     /var/lib/postgresql-tls/ca.crt
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file=/var/lib/postgresql-tls/server.crt \
+          -c ssl_key_file=/var/lib/postgresql-tls/server.key \
+          -c ssl_ca_file=/var/lib/postgresql-tls/ca.crt \
+          -c hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_USER: ${PG_PADRON_USER}
+      POSTGRES_PASSWORD: ${PG_PADRON_PASSWORD}
+      POSTGRES_DB: ${PG_PADRON_DB}
+      PG_APP_PASSWORD: ${PG_PADRON_APP_PASSWORD}
+    ports:
+      - "5435:5432"
+    volumes:
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      # Init (esquema + rol) y migración del padrón; solo en el primer arranque.
+      - ./postgres/init-padron.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/migrations/0006_padron.sql:/docker-entrypoint-initdb.d/02-padron.sql:ro
+      - ./certs/ca.crt:/run/certs/ca.crt:ro
+      - ./certs/postgres-padron/server.crt:/run/certs/server.crt:ro
+      - ./certs/postgres-padron/server.key:/run/certs/server.key:ro
+      - pg-padron-data:/var/lib/postgresql
+    networks:
+      - almacenamiento
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   # --- Microservicios del backend (contenerizados) ---------------------------
   # Comparten la imagen del Dockerfile raíz, parametrizada por SERVICIO. Se
   # conectan a NATS y Postgres por nombre de servicio (los certs mTLS incluyen
@@ -161,14 +201,21 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
       OIDC_RUTA_EXITO: ${OIDC_RUTA_EXITO:-/}
+      # Padrón PERSISTENTE (cuentas/roles/expedientes en PostgreSQL): el
+      # provisioning sobrevive a los reinicios. El génesis se siembra solo la
+      # primera vez (padrón vacío).
+      GATEWAY_PADRON_DSN: "postgres://padron_app:${PG_PADRON_APP_PASSWORD}@postgres-padron:5432/${PG_PADRON_DB:-padron}?sslmode=verify-full&sslrootcert=/etc/juez/certs/ca.crt&sslcert=/etc/juez/certs/client/client.crt&sslkey=/etc/juez/certs/client/client.key"
     volumes:
       - ./certs:/etc/juez/certs:ro
     ports:
       - "8080:8080"
     networks:
       - nucleo
+      - almacenamiento
     depends_on:
       nats:
+        condition: service_healthy
+      postgres-padron:
         condition: service_healthy
     restart: unless-stopped
 
@@ -300,6 +347,7 @@ volumes:
   nats-data:
   pg-fallos-data:
   pg-auditoria-data:
+  pg-padron-data:
   # Certificados y estado de Caddy: persistir /data evita re-pedir el
   # certificado a Let's Encrypt en cada arranque (tiene límites de emisión).
   caddy-data:
