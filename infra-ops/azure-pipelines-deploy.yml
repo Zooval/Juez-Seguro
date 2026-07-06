@@ -1,0 +1,74 @@
+# CD — Despliegue continuo a la VM de Azure (Opción B, controlado y seguro)
+#
+# Se dispara al INTEGRAR en Develop (no en PRs). Ningún secreto vive en el repo:
+#   - La llave SSH se guarda en una Service Connection (tipo SSH) de Azure DevOps.
+#   - El archivo .env de la VM se guarda como Secure File en Pipelines → Library.
+# El despliegue pasa por un Environment con APROBACIÓN MANUAL: control de cambios
+# auditable y, de paso, evita recrear el gateway a mitad de un login (el estado
+# OIDC vive en memoria). Separación de funciones: la CI (pruebas) está en
+# azure-pipelines.yml; este pipeline solo despliega.
+
+trigger:
+  branches:
+    include:
+      - Develop
+pr: none
+
+# Mismo agente self-hosted que la CI; se conecta por SSH hacia la VM.
+pool:
+  name: 'SelfHosted'
+
+variables:
+  # Nombre de la Service Connection SSH (Project Settings → Service connections).
+  SSH_CONEXION: 'juez-vm-ssh'
+  # Nombre del Secure File subido en Pipelines → Library → Secure files.
+  ARCHIVO_ENV_SEGURO: 'juez.env'
+  # Ruta del clon del repo en la VM.
+  VM_RUTA_PROYECTO: '~/juez-seguro'
+
+stages:
+  - stage: Desplegar
+    displayName: 'Desplegar stack en la VM'
+    jobs:
+      - deployment: DesplegarVM
+        displayName: 'git pull + docker compose up --build'
+        # El gate de aprobación se configura en el Environment (ver guía).
+        environment: 'produccion-vm'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                # No hace falta el código en el agente: se actualiza en la VM.
+                - checkout: none
+
+                # 1) Traer el .env seguro (no está en git).
+                - task: DownloadSecureFile@1
+                  name: envseguro
+                  displayName: 'Descargar .env seguro'
+                  inputs:
+                    secureFile: '$(ARCHIVO_ENV_SEGURO)'
+
+                # 2) Copiarlo a la VM por SSH.
+                - task: CopyFilesOverSSH@0
+                  displayName: 'Enviar .env a la VM'
+                  inputs:
+                    sshEndpoint: '$(SSH_CONEXION)'
+                    sourceFolder: '$(Agent.TempDirectory)'
+                    contents: '$(ARCHIVO_ENV_SEGURO)'
+                    targetFolder: '$(VM_RUTA_PROYECTO)/infra-ops'
+                    overwrite: true
+
+                # 3) Actualizar código y levantar el stack (con --build).
+                - task: SSH@0
+                  displayName: 'Actualizar y levantar el stack'
+                  inputs:
+                    sshEndpoint: '$(SSH_CONEXION)'
+                    runOptions: 'inline'
+                    inline: |
+                      set -euo pipefail
+                      cd $(VM_RUTA_PROYECTO)
+                      git pull --ff-only origin Develop
+                      cd infra-ops
+                      mv -f $(ARCHIVO_ENV_SEGURO) .env
+                      docker compose --env-file .env up -d --build
+                      docker compose ps
