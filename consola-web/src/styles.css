@@ -124,6 +124,16 @@ main {
   grid-template-columns: 1fr 1fr;
   gap: 0.8rem;
 }
+.acciones {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.grupo {
+  display: grid;
+  gap: 0.2rem;
+}
 
 .btn {
   background: var(--azul);
