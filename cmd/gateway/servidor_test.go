@@ -193,7 +193,7 @@ func TestAccionAutorizadaPorRol(t *testing.T) {
 	srv := nuevoGatewayDePrueba()
 	tok := identificar(t, srv, "juez.azul@tribunal")
 	rec := peticion(t, srv, "/accion", peticionAccion{
-		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo),
+		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo),
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("un juez debería poder emitir fallo: %d %s", rec.Code, rec.Body)
@@ -204,24 +204,26 @@ func TestAccionDenegadaPorRol(t *testing.T) {
 	srv := nuevoGatewayDePrueba()
 	tok := identificar(t, srv, "admin@tribunal")
 	rec := peticion(t, srv, "/accion", peticionAccion{
-		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo),
+		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo),
 	})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("un administrador NO debería emitir fallo: se esperaba 403, fue %d", rec.Code)
 	}
 }
 
-func TestAccionConCredencialReutilizadaSeRechaza(t *testing.T) {
+func TestAccionSesionReutilizableDentroDeVentana(t *testing.T) {
 	srv := nuevoGatewayDePrueba()
 	tok := identificar(t, srv, "juez.azul@tribunal")
-	accion := peticionAccion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo)}
+	accion := peticionAccion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: tok.Firma, Funcion: string(acceso.FuncEmitirFallo)}
 
-	if rec := peticion(t, srv, "/accion", accion); rec.Code != http.StatusOK {
-		t.Fatalf("el primer uso debería autorizarse: %d", rec.Code)
-	}
-	// Reutilizar la misma credencial (mismo nonce) debe detectarse.
-	if rec := peticion(t, srv, "/accion", accion); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("la reutilización debería rechazarse con 401, fue %d", rec.Code)
+	// La credencial de SESIÓN es reutilizable dentro de su ventana de validez
+	// (modelo web): varias peticiones con el mismo token deben autorizarse. El
+	// anti-replay del acto sensible (un fallo concreto) lo aporta el nonce del
+	// propio sobre y su ventana en el validador, no la sesión.
+	for i := 0; i < 3; i++ {
+		if rec := peticion(t, srv, "/accion", accion); rec.Code != http.StatusOK {
+			t.Fatalf("uso %d de la sesión vigente debería autorizarse: %d", i, rec.Code)
+		}
 	}
 }
 
@@ -229,7 +231,7 @@ func TestAccionConFirmaAlteradaSeRechaza(t *testing.T) {
 	srv := nuevoGatewayDePrueba()
 	tok := identificar(t, srv, "juez.azul@tribunal")
 	rec := peticion(t, srv, "/accion", peticionAccion{
-		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: "00" + tok.Firma[2:], Funcion: string(acceso.FuncEmitirFallo),
+		Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: "00" + tok.Firma[2:], Funcion: string(acceso.FuncEmitirFallo),
 	})
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("una firma alterada debería dar 401, fue %d", rec.Code)

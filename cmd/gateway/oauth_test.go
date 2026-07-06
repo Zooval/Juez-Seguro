@@ -155,7 +155,7 @@ func TestOauthCallbackEmiteSesionValida(t *testing.T) {
 	}
 	// La credencial emitida es la MISMA sesión HMAC del sistema: verifica.
 	firma, _ := hex.DecodeString(tok.Firma)
-	if err := srv.autenticador.Verificar(sesion.TokenSesion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: firma}); err != nil {
+	if err := srv.autenticador.Verificar(sesion.TokenSesion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: firma}); err != nil {
 		t.Fatalf("la sesión emitida no verifica: %v", err)
 	}
 }

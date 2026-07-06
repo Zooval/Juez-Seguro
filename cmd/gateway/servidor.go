@@ -238,7 +238,7 @@ func (s *Servidor) consultarExpediente(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
 		return
 	}
-	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Expira: pet.Sesion.Expira, Firma: firma}); err != nil {
 		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
 		return
 	}
@@ -338,7 +338,7 @@ func (s *Servidor) emitirFallo(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
 		return
 	}
-	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Expira: pet.Sesion.Expira, Firma: firma}); err != nil {
 		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
 		return
 	}
@@ -407,7 +407,7 @@ func (s *Servidor) consultarAuditoria(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
 		return
 	}
-	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Firma: firma}); err != nil {
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: pet.Sesion.Sujeto, Nonce: pet.Sesion.Nonce, Expira: pet.Sesion.Expira, Firma: firma}); err != nil {
 		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
 		return
 	}
@@ -463,7 +463,23 @@ type peticionIdentificacion struct {
 type tokenSesion struct {
 	Sujeto string `json:"sujeto"`
 	Nonce  string `json:"nonce"`
-	Firma  string `json:"firma"` // hex
+	Expira int64  `json:"expira"` // Unix segundos; firmado
+	Firma  string `json:"firma"`  // hex
+}
+
+// emitirSesion crea una credencial de sesión reutilizable para el sujeto, con
+// caducidad firmada (SEC-04). La usan la identificación clásica y el callback
+// OIDC.
+func (s *Servidor) emitirSesion(sujeto string) tokenSesion {
+	nonce := nonceAleatorio()
+	expira := time.Now().Add(sesion.TTLSesion).Unix()
+	firma := s.autenticador.Firmar(sujeto, nonce, expira)
+	return tokenSesion{
+		Sujeto: sujeto,
+		Nonce:  nonce,
+		Expira: expira,
+		Firma:  hex.EncodeToString(firma),
+	}
 }
 
 // identificar resuelve la identificación inicial, aplicando el bloqueo temporal
@@ -510,19 +526,14 @@ func (s *Servidor) identificar(w http.ResponseWriter, r *http.Request) {
 		}
 	case identidad.Identificado:
 		s.control.RegistrarExito(pet.Identificador)
-		nonce := nonceAleatorio()
-		firma := s.autenticador.Firmar(pet.Identificador, nonce)
-		responderJSON(w, http.StatusOK, tokenSesion{
-			Sujeto: pet.Identificador,
-			Nonce:  nonce,
-			Firma:  hex.EncodeToString(firma),
-		})
+		responderJSON(w, http.StatusOK, s.emitirSesion(pet.Identificador))
 	}
 }
 
 type peticionAccion struct {
 	Sujeto  string `json:"sujeto"`
 	Nonce   string `json:"nonce"`
+	Expira  int64  `json:"expira"`
 	Firma   string `json:"firma"` // hex
 	Funcion string `json:"funcion"`
 }
@@ -542,11 +553,11 @@ func (s *Servidor) accion(w http.ResponseWriter, r *http.Request) {
 		responderError(w, http.StatusBadRequest, "firma inválida")
 		return
 	}
-	token := sesion.TokenSesion{Sujeto: pet.Sujeto, Nonce: pet.Nonce, Firma: firma}
+	token := sesion.TokenSesion{Sujeto: pet.Sujeto, Nonce: pet.Nonce, Expira: pet.Expira, Firma: firma}
 	if err := s.autenticador.Verificar(token); err != nil {
 		switch {
-		case errors.Is(err, sesion.ErrReutilizacion):
-			responderError(w, http.StatusUnauthorized, "credencial reutilizada; sesión cerrada")
+		case errors.Is(err, sesion.ErrExpirada):
+			responderError(w, http.StatusUnauthorized, "sesión expirada; vuelva a autenticarse")
 		case errors.Is(err, sesion.ErrTokenAlterado):
 			responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
 		default:

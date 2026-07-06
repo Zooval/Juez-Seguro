@@ -23,7 +23,7 @@ func (s *Servidor) verificarSesionYRol(w http.ResponseWriter, tok tokenSesion) (
 		responderError(w, http.StatusBadRequest, "firma de sesión inválida")
 		return "", "", false
 	}
-	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Firma: firma}); err != nil {
+	if err := s.autenticador.Verificar(sesion.TokenSesion{Sujeto: tok.Sujeto, Nonce: tok.Nonce, Expira: tok.Expira, Firma: firma}); err != nil {
 		responderError(w, http.StatusUnauthorized, "credencial de sesión inválida")
 		return "", "", false
 	}

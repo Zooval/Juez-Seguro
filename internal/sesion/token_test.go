@@ -3,9 +3,10 @@ package sesion
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
-// registroFalso simula el KV de nonces de un solo uso.
+// registroFalso simula el KV de nonces de un solo uso (reservado para actos).
 type registroFalso struct {
 	vistos map[string]bool
 }
@@ -36,12 +37,15 @@ func nuevoAutenticadorDePrueba() (*Autenticador, *sinkFalso) {
 	return a, sink
 }
 
+func futuro() int64 { return time.Now().Add(TTLSesion).Unix() }
+
 func TestTokenValidoSeAcepta(t *testing.T) {
 	a, sink := nuevoAutenticadorDePrueba()
-	tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-aaaa", Firma: a.Firmar("juez.azul", "018f-7-aaaa")}
+	exp := futuro()
+	tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-aaaa", Expira: exp, Firma: a.Firmar("juez.azul", "018f-7-aaaa", exp)}
 
 	if err := a.Verificar(tok); err != nil {
-		t.Fatalf("un token válido y nuevo no debería rechazarse: %v", err)
+		t.Fatalf("un token válido y vigente no debería rechazarse: %v", err)
 	}
 	if len(sink.eventos) != 0 {
 		t.Fatalf("no debería registrarse ningún evento para un token válido, hubo %v", sink.eventos)
@@ -56,12 +60,14 @@ func TestTokenAlteradoSeRechazaYRegistra(t *testing.T) {
 		{"firma alterada", func(t *TokenSesion) { t.Firma[0] ^= 0xFF }},
 		{"sujeto alterado tras firmar", func(t *TokenSesion) { t.Sujeto = "juez.rojo" }},
 		{"nonce alterado tras firmar", func(t *TokenSesion) { t.Nonce = "otro-nonce" }},
+		{"expiración extendida tras firmar", func(t *TokenSesion) { t.Expira += 100000 }},
 	}
 
 	for _, c := range casos {
 		t.Run(c.nombre, func(t *testing.T) {
 			a, sink := nuevoAutenticadorDePrueba()
-			tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-bbbb", Firma: a.Firmar("juez.azul", "018f-7-bbbb")}
+			exp := futuro()
+			tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-bbbb", Expira: exp, Firma: a.Firmar("juez.azul", "018f-7-bbbb", exp)}
 			c.alterar(&tok)
 
 			if err := a.Verificar(tok); !errors.Is(err, ErrTokenAlterado) {
@@ -74,25 +80,40 @@ func TestTokenAlteradoSeRechazaYRegistra(t *testing.T) {
 	}
 }
 
-func TestReutilizacionCierraSesionYRegistra(t *testing.T) {
+func TestTokenReutilizableDentroDeLaVentana(t *testing.T) {
 	a, sink := nuevoAutenticadorDePrueba()
-	tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-cccc", Firma: a.Firmar("juez.azul", "018f-7-cccc")}
+	exp := futuro()
+	tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-cccc", Expira: exp, Firma: a.Firmar("juez.azul", "018f-7-cccc", exp)}
 
-	if err := a.Verificar(tok); err != nil {
-		t.Fatalf("el primer uso debería aceptarse: %v", err)
+	// La sesión web reutiliza el mismo token en varias peticiones: debe aceptarse
+	// repetidamente mientras no expire.
+	for i := 0; i < 3; i++ {
+		if err := a.Verificar(tok); err != nil {
+			t.Fatalf("uso %d del token vigente debería aceptarse: %v", i, err)
+		}
 	}
-	// Segundo uso del MISMO token (credencial copiada).
-	if err := a.Verificar(tok); !errors.Is(err, ErrReutilizacion) {
-		t.Fatalf("se esperaba ErrReutilizacion en el replay, se obtuvo %v", err)
+	if len(sink.eventos) != 0 {
+		t.Fatalf("no debería haber eventos por reutilización legítima: %v", sink.eventos)
 	}
-	if len(sink.eventos) != 1 || sink.eventos[0] != EventoReutilizacion {
-		t.Fatalf("debió registrarse %q, se registró %v", EventoReutilizacion, sink.eventos)
+}
+
+func TestTokenExpiradoSeRechazaYRegistra(t *testing.T) {
+	a, sink := nuevoAutenticadorDePrueba()
+	exp := time.Now().Add(-time.Minute).Unix() // ya venció
+	tok := TokenSesion{Sujeto: "juez.azul", Nonce: "018f-7-dddd", Expira: exp, Firma: a.Firmar("juez.azul", "018f-7-dddd", exp)}
+
+	if err := a.Verificar(tok); !errors.Is(err, ErrExpirada) {
+		t.Fatalf("se esperaba ErrExpirada, se obtuvo %v", err)
+	}
+	if len(sink.eventos) != 1 || sink.eventos[0] != EventoSesionExpirada {
+		t.Fatalf("debió registrarse %q, se registró %v", EventoSesionExpirada, sink.eventos)
 	}
 }
 
 func TestTokenIncompleto(t *testing.T) {
 	a, _ := nuevoAutenticadorDePrueba()
-	if err := a.Verificar(TokenSesion{Sujeto: "x", Nonce: "y"}); !errors.Is(err, ErrTokenIncompleto) {
+	// Falta la expiración: incompleto.
+	if err := a.Verificar(TokenSesion{Sujeto: "x", Nonce: "y", Firma: []byte{1}}); !errors.Is(err, ErrTokenIncompleto) {
 		t.Fatalf("se esperaba ErrTokenIncompleto, se obtuvo %v", err)
 	}
 }
