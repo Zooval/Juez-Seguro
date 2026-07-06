@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -69,11 +68,7 @@ func (s *Servidor) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.control.RegistrarExito(correo)
 
-	nonce := nonceAleatorio()
-	firma := s.autenticador.Firmar(correo, nonce)
-	token := tokenSesion{Sujeto: correo, Nonce: nonce, Firma: hex.EncodeToString(firma)}
-
-	cuerpo, err := json.Marshal(token)
+	cuerpo, err := json.Marshal(s.emitirSesion(correo))
 	if err != nil {
 		responderError(w, http.StatusInternalServerError, "no se pudo emitir la sesión")
 		return
