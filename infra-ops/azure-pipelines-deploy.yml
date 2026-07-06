@@ -66,6 +66,11 @@ stages:
                     runOptions: 'inline'
                     inline: |
                       set -euo pipefail
+                      # git y docker compose escriben su progreso normal en stderr;
+                      # la tarea SSH marca stderr como error y da el paso por fallido
+                      # aunque el despliegue salga bien. Unificamos stderr en stdout:
+                      # un fallo real seguirá abortando por el código de salida (set -e).
+                      exec 2>&1
                       cd $(VM_RUTA_PROYECTO)
                       git pull --ff-only origin Develop
                       cd infra-ops

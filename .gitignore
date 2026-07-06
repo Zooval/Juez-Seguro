@@ -1,5 +1,6 @@
 # 1. Secretos y Credenciales
 .env
+*.env
 .env.*
 *.pem
 *.key
