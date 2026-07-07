@@ -1,12 +1,18 @@
 # CD — Despliegue continuo a la VM de Azure (Opción B, controlado y seguro)
 #
 # Se dispara al INTEGRAR en Develop (no en PRs). Ningún secreto vive en el repo:
-#   - La llave SSH se guarda en una Service Connection (tipo SSH) de Azure DevOps.
-#   - El archivo .env de la VM se guarda como Secure File en Pipelines → Library.
-# El despliegue pasa por un Environment con APROBACIÓN MANUAL: control de cambios
-# auditable y, de paso, evita recrear el gateway a mitad de un login (el estado
-# OIDC vive en memoria). Separación de funciones: la CI (pruebas) está en
-# azure-pipelines.yml; este pipeline solo despliega.
+#   - La llave SSH está en una Service Connection (tipo SSH) de Azure DevOps.
+#   - TODA la configuración (.env) vive en el Variable Group 'juez-config'
+#     (Pipelines → Library → Variable groups): cada variable se edita desde el
+#     portal; las sensibles se marcan con el candado 🔒 (quedan cifradas,
+#     enmascaradas en logs y de solo escritura).
+# El pipeline GENERA el .env desde el grupo y lo copia a la VM: la VM nunca se
+# toca a mano. El despliegue pasa por un Environment con APROBACIÓN MANUAL
+# (control de cambios auditable; además evita recrear el gateway a mitad de un
+# login, pues el estado OIDC vive en memoria).
+#
+# Para AÑADIR una variable nueva al .env: agrégala al Variable Group y añade su
+# línea en el paso "Generar .env" (ambas cosas, o no llegará a la VM).
 
 trigger:
   branches:
@@ -19,12 +25,14 @@ pool:
   name: 'SelfHosted'
 
 variables:
+  # Variable Group con TODA la configuración del stack (ver cabecera).
+  - group: 'juez-config'
   # Nombre de la Service Connection SSH (Project Settings → Service connections).
-  SSH_CONEXION: 'juez-vm-ssh'
-  # Nombre del Secure File subido en Pipelines → Library → Secure files.
-  ARCHIVO_ENV_SEGURO: 'juez.env'
+  - name: SSH_CONEXION
+    value: 'juez-vm-ssh'
   # Ruta del clon del repo en la VM.
-  VM_RUTA_PROYECTO: '~/juez-seguro'
+  - name: VM_RUTA_PROYECTO
+    value: '~/juez-seguro'
 
 stages:
   - stage: Desplegar
@@ -32,7 +40,7 @@ stages:
     jobs:
       - deployment: DesplegarVM
         displayName: 'git pull + docker compose up --build'
-        # El gate de aprobación se configura en el Environment (ver guía).
+        # El gate de aprobación se configura en el Environment.
         environment: 'produccion-vm'
         strategy:
           runOnce:
@@ -41,20 +49,87 @@ stages:
                 # No hace falta el código en el agente: se actualiza en la VM.
                 - checkout: none
 
-                # 1) Traer el .env seguro (no está en git).
-                - task: DownloadSecureFile@1
-                  name: envseguro
-                  displayName: 'Descargar .env seguro'
+                # 1) Generar el .env completo desde el Variable Group. Las
+                #    variables secretas NO se exportan solas al script: hay que
+                #    mapearlas explícitamente en `env:` (por eso se mapean todas).
+                - task: Bash@3
+                  displayName: 'Generar .env desde el Variable Group'
                   inputs:
-                    secureFile: '$(ARCHIVO_ENV_SEGURO)'
+                    targetType: 'inline'
+                    script: |
+                      set -euo pipefail
+                      umask 077
+                      {
+                        echo "# Generado por el pipeline de despliegue — NO editar a mano en la VM."
+                        printf 'PG_FALLOS_DB=%s\n'                    "$PG_FALLOS_DB"
+                        printf 'PG_FALLOS_USER=%s\n'                  "$PG_FALLOS_USER"
+                        printf 'PG_FALLOS_PASSWORD=%s\n'              "$PG_FALLOS_PASSWORD"
+                        printf 'PG_FALLOS_APP_PASSWORD=%s\n'          "$PG_FALLOS_APP_PASSWORD"
+                        printf 'PG_AUDITORIA_DB=%s\n'                 "$PG_AUDITORIA_DB"
+                        printf 'PG_AUDITORIA_USER=%s\n'               "$PG_AUDITORIA_USER"
+                        printf 'PG_AUDITORIA_PASSWORD=%s\n'           "$PG_AUDITORIA_PASSWORD"
+                        printf 'PG_AUDITORIA_APP_PASSWORD=%s\n'       "$PG_AUDITORIA_APP_PASSWORD"
+                        printf 'PG_PADRON_DB=%s\n'                    "$PG_PADRON_DB"
+                        printf 'PG_PADRON_USER=%s\n'                  "$PG_PADRON_USER"
+                        printf 'PG_PADRON_PASSWORD=%s\n'              "$PG_PADRON_PASSWORD"
+                        printf 'PG_PADRON_APP_PASSWORD=%s\n'          "$PG_PADRON_APP_PASSWORD"
+                        printf 'GATEWAY_CLAVE_HMAC=%s\n'              "$GATEWAY_CLAVE_HMAC"
+                        printf 'DOMINIOS_PERMITIDOS=%s\n'             "$DOMINIOS_PERMITIDOS"
+                        printf 'GATEWAY_ADMIN_GENESIS=%s\n'           "$GATEWAY_ADMIN_GENESIS"
+                        printf 'GATEWAY_IDENTIFICACION_CLASICA=%s\n'  "$GATEWAY_IDENTIFICACION_CLASICA"
+                        printf 'TRIBUNAL_CLAVE_PUBLICA=%s\n'          "$TRIBUNAL_CLAVE_PUBLICA"
+                        printf 'GOBERNANZA_APROBADORES=%s\n'          "$GOBERNANZA_APROBADORES"
+                        printf 'GOBERNANZA_UMBRAL=%s\n'               "$GOBERNANZA_UMBRAL"
+                        printf 'OIDC_TENANT_ID=%s\n'                  "$OIDC_TENANT_ID"
+                        printf 'OIDC_CLIENT_ID=%s\n'                  "$OIDC_CLIENT_ID"
+                        printf 'OIDC_CLIENT_SECRET=%s\n'              "$OIDC_CLIENT_SECRET"
+                        printf 'OIDC_REDIRECT_URL=%s\n'               "$OIDC_REDIRECT_URL"
+                        printf 'OIDC_RUTA_EXITO=%s\n'                 "$OIDC_RUTA_EXITO"
+                        printf 'DOMINIO_PUBLICO=%s\n'                 "$DOMINIO_PUBLICO"
+                        printf 'PORTAL_API_URL=%s\n'                  "$PORTAL_API_URL"
+                        printf 'AZURE_STORAGE_CONNECTION_STRING=%s\n' "$AZURE_STORAGE_CONNECTION_STRING"
+                        printf 'AZURE_BLOB_CONTAINER=%s\n'            "$AZURE_BLOB_CONTAINER"
+                        printf 'RETENCION_DIAS=%s\n'                  "$RETENCION_DIAS"
+                      } > "$(Agent.TempDirectory)/juez.env"
+                      echo "Variables escritas: $(grep -c '=' "$(Agent.TempDirectory)/juez.env")"
+                  env:
+                    PG_FALLOS_DB: $(PG_FALLOS_DB)
+                    PG_FALLOS_USER: $(PG_FALLOS_USER)
+                    PG_FALLOS_PASSWORD: $(PG_FALLOS_PASSWORD)
+                    PG_FALLOS_APP_PASSWORD: $(PG_FALLOS_APP_PASSWORD)
+                    PG_AUDITORIA_DB: $(PG_AUDITORIA_DB)
+                    PG_AUDITORIA_USER: $(PG_AUDITORIA_USER)
+                    PG_AUDITORIA_PASSWORD: $(PG_AUDITORIA_PASSWORD)
+                    PG_AUDITORIA_APP_PASSWORD: $(PG_AUDITORIA_APP_PASSWORD)
+                    PG_PADRON_DB: $(PG_PADRON_DB)
+                    PG_PADRON_USER: $(PG_PADRON_USER)
+                    PG_PADRON_PASSWORD: $(PG_PADRON_PASSWORD)
+                    PG_PADRON_APP_PASSWORD: $(PG_PADRON_APP_PASSWORD)
+                    GATEWAY_CLAVE_HMAC: $(GATEWAY_CLAVE_HMAC)
+                    DOMINIOS_PERMITIDOS: $(DOMINIOS_PERMITIDOS)
+                    GATEWAY_ADMIN_GENESIS: $(GATEWAY_ADMIN_GENESIS)
+                    GATEWAY_IDENTIFICACION_CLASICA: $(GATEWAY_IDENTIFICACION_CLASICA)
+                    TRIBUNAL_CLAVE_PUBLICA: $(TRIBUNAL_CLAVE_PUBLICA)
+                    GOBERNANZA_APROBADORES: $(GOBERNANZA_APROBADORES)
+                    GOBERNANZA_UMBRAL: $(GOBERNANZA_UMBRAL)
+                    OIDC_TENANT_ID: $(OIDC_TENANT_ID)
+                    OIDC_CLIENT_ID: $(OIDC_CLIENT_ID)
+                    OIDC_CLIENT_SECRET: $(OIDC_CLIENT_SECRET)
+                    OIDC_REDIRECT_URL: $(OIDC_REDIRECT_URL)
+                    OIDC_RUTA_EXITO: $(OIDC_RUTA_EXITO)
+                    DOMINIO_PUBLICO: $(DOMINIO_PUBLICO)
+                    PORTAL_API_URL: $(PORTAL_API_URL)
+                    AZURE_STORAGE_CONNECTION_STRING: $(AZURE_STORAGE_CONNECTION_STRING)
+                    AZURE_BLOB_CONTAINER: $(AZURE_BLOB_CONTAINER)
+                    RETENCION_DIAS: $(RETENCION_DIAS)
 
-                # 2) Copiarlo a la VM por SSH.
+                # 2) Copiar el .env generado a la VM por SSH.
                 - task: CopyFilesOverSSH@0
                   displayName: 'Enviar .env a la VM'
                   inputs:
                     sshEndpoint: '$(SSH_CONEXION)'
                     sourceFolder: '$(Agent.TempDirectory)'
-                    contents: '$(ARCHIVO_ENV_SEGURO)'
+                    contents: 'juez.env'
                     targetFolder: '$(VM_RUTA_PROYECTO)/infra-ops'
                     overwrite: true
 
@@ -74,6 +149,7 @@ stages:
                       cd $(VM_RUTA_PROYECTO)
                       git pull --ff-only origin Develop
                       cd infra-ops
-                      mv -f $(ARCHIVO_ENV_SEGURO) .env
+                      mv -f juez.env .env
+                      chmod 600 .env
                       docker compose --env-file .env up -d --build
                       docker compose ps

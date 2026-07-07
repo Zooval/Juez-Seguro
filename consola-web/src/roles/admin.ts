@@ -12,20 +12,20 @@ interface RespProvision {
 }
 
 export function consolaAdmin(app: HTMLElement): void {
-  const alta = campo("Correo institucional (@epn.edu.ec)", {
+  const alta = campo("Correo institucional", {
     type: "email",
-    placeholder: "nombre.apellido@epn.edu.ec",
+    placeholder: "usuario@dominio-institucional",
   });
   const rol = selector("Rol", [
-    { valor: "juez", texto: "Juez" },
-    { valor: "secretario", texto: "Secretario" },
-    { valor: "auditor", texto: "Auditor" },
-    { valor: "administrador", texto: "Administrador" },
+    { valor: "juez", texto: "Juez — revisa y sentencia sus causas" },
+    { valor: "secretario", texto: "Secretario — ingresa causas y sortea" },
+    { valor: "auditor", texto: "Auditor — consulta el registro de eventos" },
+    { valor: "administrador", texto: "Administrador — provisiona cuentas" },
   ]);
-  const nivel = selector("Nivel del juez (solo si es juez)", [
-    { valor: "1", texto: "Reservado" },
-    { valor: "2", texto: "Secreto" },
-    { valor: "0", texto: "Público" },
+  const nivel = selector("Habilitación de reserva (solo si es juez)", [
+    { valor: "1", texto: "Reservado — causas públicas y reservadas" },
+    { valor: "2", texto: "Secreto — cualquier causa, incluidas secretas" },
+    { valor: "0", texto: "Público — solo causas públicas" },
   ]);
   const botonAlta = el("button", { className: "btn", textContent: "Provisionar cuenta" });
 
@@ -33,11 +33,16 @@ export function consolaAdmin(app: HTMLElement): void {
     el("p", {
       className: "ayuda",
       textContent:
-        "El alta y el cambio de rol quedan auditados. La identidad vive en el Padrón; la sentencia publicada nunca la referencia.",
+        "Aquí se AUTORIZA: se inscribe la cuenta en el Padrón judicial con su rol. La cuenta debe existir además en el directorio institucional (Entra ID), que es quien AUTENTICA: sin ambas mitades el acceso se deniega. El alta y el cambio de rol quedan auditados.",
     }),
     alta.fila,
     rol.fila,
     nivel.fila,
+    el("p", {
+      className: "nota",
+      textContent:
+        "La habilitación del juez define hasta qué nivel de reserva puede conocer (SEC-06) y en qué sorteos participa. Los cuatro roles son fijos por diseño (separación de funciones); ninguna cuenta acumula dos roles.",
+    }),
     botonAlta,
   ]);
 

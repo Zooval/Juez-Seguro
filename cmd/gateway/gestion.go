@@ -62,9 +62,14 @@ type peticionCrearExpediente struct {
 	Sesion    tokenSesion `json:"sesion"`
 	Numero    string      `json:"numero"`
 	Tipo      string      `json:"tipo"`
+	Delito    string      `json:"delito"` // tipo penal imputado (artículo COIP)
 	Fiscalia  string      `json:"fiscalia"`
 	Procesado string      `json:"procesado"`
+	Defensor  string      `json:"defensor"`
+	Victima   string      `json:"victima"`
+	Acusacion string      `json:"acusacion"` // dictamen acusatorio de la Fiscalía
 	Hechos    string      `json:"hechos"`
+	Pruebas   []string    `json:"pruebas"` // elementos de convicción
 	Nivel     int         `json:"nivel"`
 }
 
@@ -120,12 +125,27 @@ func (s *Servidor) crearExpediente(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(tipo) == "" {
 		tipo = "penal"
 	}
+	// Pruebas: se descartan las entradas vacías (la UI envía una por línea).
+	pruebas := make([]string, 0, len(pet.Pruebas))
+	for _, p := range pet.Pruebas {
+		if v := strings.TrimSpace(p); v != "" {
+			pruebas = append(pruebas, v)
+		}
+	}
 	exp := expedientes.Expediente{
-		ID:             "EXP-" + id,
-		Numero:         pet.Numero,
-		Tipo:           tipo,
-		Partes:         expedientes.Partes{Fiscalia: pet.Fiscalia, Procesado: pet.Procesado},
+		ID:     "EXP-" + id,
+		Numero: pet.Numero,
+		Tipo:   tipo,
+		Delito: pet.Delito,
+		Partes: expedientes.Partes{
+			Fiscalia:  pet.Fiscalia,
+			Procesado: pet.Procesado,
+			Defensor:  pet.Defensor,
+			Victima:   pet.Victima,
+		},
+		Acusacion:      pet.Acusacion,
 		Hechos:         pet.Hechos,
+		Pruebas:        pruebas,
 		JuezAsignado:   juez,
 		NivelRequerido: nivel,
 		Estado:         expedientes.EstadoPendiente,
@@ -144,11 +164,13 @@ func (s *Servidor) crearExpediente(w http.ResponseWriter, r *http.Request) {
 			EstadoValidacion: exp.ID,
 		})
 	}
+	// La respuesta NO incluye al juez sorteado: la identidad del ponente se
+	// oculta a secretaría (jueces sin rostro, SEC-13/16). La asignación queda
+	// en el almacén (el juez la ve en su bandeja) y en la traza de auditoría.
 	responderJSON(w, http.StatusCreated, map[string]string{
-		"id":            exp.ID,
-		"numero":        exp.Numero,
-		"juez_asignado": juez,
-		"estado":        string(exp.Estado),
+		"id":     exp.ID,
+		"numero": exp.Numero,
+		"estado": string(exp.Estado),
 	})
 }
 
