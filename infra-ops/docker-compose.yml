@@ -12,6 +12,16 @@ name: juez-seguro-dev
 #   ./scripts/generar-certs-dev.ps1
 # y copiar .env.example a .env.
 
+# Rotación de los logs de contenedor: sin tope, el json-file crece hasta llenar
+# el disco de la VM (denegación de servicio por agotamiento). 10 MB x 3 archivos
+# por servicio. Estos logs son diagnósticos: la traza con valor forense
+# (auditoría de seguridad) se persiste inmutable en pg-auditoria (SEC-21).
+x-logging: &registro-acotado
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nats:
     image: nats:2.10-alpine
@@ -34,6 +44,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *registro-acotado
 
   postgres-fallos:
     image: postgres:18
@@ -81,6 +92,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *registro-acotado
 
   postgres-auditoria:
     image: postgres:18
@@ -125,6 +137,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *registro-acotado
 
   postgres-padron:
     image: postgres:18
@@ -165,6 +178,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *registro-acotado
 
   # --- Microservicios del backend (contenerizados) ---------------------------
   # Comparten la imagen del Dockerfile raíz, parametrizada por SERVICIO. Se
@@ -221,6 +235,7 @@ services:
       postgres-padron:
         condition: service_healthy
     restart: unless-stopped
+    logging: *registro-acotado
 
   validador:
     build:
@@ -244,6 +259,7 @@ services:
       nats:
         condition: service_healthy
     restart: unless-stopped
+    logging: *registro-acotado
 
   persistencia:
     build:
@@ -275,6 +291,7 @@ services:
       postgres-fallos:
         condition: service_healthy
     restart: unless-stopped
+    logging: *registro-acotado
 
   auditoria:
     build:
@@ -301,6 +318,7 @@ services:
       postgres-auditoria:
         condition: service_healthy
     restart: unless-stopped
+    logging: *registro-acotado
 
   portal:
     build:
@@ -320,6 +338,7 @@ services:
     depends_on:
       - persistencia
     restart: unless-stopped
+    logging: *registro-acotado
 
   # Consola institucional por rol (admin, secretaría, juez, auditor). Login OIDC
   # y provisioning por UI; servida bajo /app por el borde TLS.
@@ -340,6 +359,7 @@ services:
     depends_on:
       - gateway
     restart: unless-stopped
+    logging: *registro-acotado
 
   # Borde TLS: única entrada pública en producción (80/443). Obtiene el
   # certificado de Let's Encrypt automáticamente para DOMINIO_PUBLICO y enruta
@@ -366,6 +386,7 @@ services:
       - portal
       - consola
     restart: unless-stopped
+    logging: *registro-acotado
 
 volumes:
   nats-data:
