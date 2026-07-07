@@ -63,21 +63,40 @@ func TestSecretarioCreaYAsignaPorSorteo(t *testing.T) {
 	// Nivel reservado: candidatos [juez.azul, juez.rojo] (ordenados); índice 0 → azul.
 	rec := peticion(t, srv, "/expedientes", peticionCrearExpediente{
 		Sesion:    tok,
-		Numero:    "2026-00100",
+		Numero:    "17282-2026-00100",
+		Delito:    "Robo — Art. 189 COIP",
+		Fiscalia:  "Fiscalía 3 de Pichincha",
 		Procesado: "J. Pérez",
+		Defensor:  "Defensoría Pública",
+		Victima:   "M. Salas",
+		Acusacion: "Dictamen acusatorio por robo con fuerza",
+		Hechos:    "Sustracción de bienes el 2026-05-14",
+		Pruebas:   []string{"Pericia dactiloscópica", "  ", "Testimonio de la víctima"},
 		Nivel:     int(expedientes.NivelReservado),
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("crear expediente debería dar 201, dio %d %s", rec.Code, rec.Body)
 	}
+	// La identidad del ponente NO viaja a secretaría (jueces sin rostro): la
+	// respuesta trae el acta (id, número, estado) sin juez_asignado.
 	var resp map[string]string
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
-	if resp["juez_asignado"] != "juez.azul@tribunal" {
-		t.Fatalf("el sorteo debió asignar a juez.azul, asignó %q", resp["juez_asignado"])
+	if _, filtrado := resp["juez_asignado"]; filtrado {
+		t.Fatalf("la respuesta no debe revelar al juez sorteado: %v", resp)
 	}
-	// La causa quedó registrada y asignada.
-	if exps := store.DeJuez("juez.azul@tribunal"); len(exps) != 1 || exps[0].Numero != "2026-00100" {
+	if resp["numero"] != "17282-2026-00100" || resp["estado"] != string(expedientes.EstadoPendiente) {
+		t.Fatalf("acta incompleta: %v", resp)
+	}
+	// La causa quedó registrada y asignada, con la ficha completa persistida y
+	// las pruebas vacías descartadas.
+	exps := store.DeJuez("juez.azul@tribunal")
+	if len(exps) != 1 || exps[0].Numero != "17282-2026-00100" {
 		t.Fatalf("la causa no quedó asignada al juez: %+v", exps)
+	}
+	e := exps[0]
+	if e.Delito != "Robo — Art. 189 COIP" || e.Partes.Defensor != "Defensoría Pública" ||
+		e.Partes.Victima != "M. Salas" || e.Acusacion == "" || len(e.Pruebas) != 2 {
+		t.Fatalf("la ficha de la causa no se persistió completa: %+v", e)
 	}
 }
 
