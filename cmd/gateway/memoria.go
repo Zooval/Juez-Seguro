@@ -46,6 +46,14 @@ func (p *padronMemoria) Registrar(identificador string) {
 	p.registrar(identificador)
 }
 
+// Eliminar retira la identidad del Padrón (des-provisioning). Satisface el
+// puerto BajaCuentas del servidor.
+func (p *padronMemoria) Eliminar(identificador string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.registrados, identificador)
+}
+
 // noncesMemoria implementa sesion.RegistroNonces (KV de un solo uso).
 type noncesMemoria struct {
 	mu     sync.Mutex
@@ -85,6 +93,14 @@ func (r *rolesMemoria) AsignarRol(sujeto string, rol acceso.Rol) {
 		r.roles = make(map[string]acceso.Rol)
 	}
 	r.roles[sujeto] = rol
+}
+
+// QuitarRol retira el rol vigente del sujeto (baja). Sin rol, ninguna función
+// se autoriza (denegación por defecto). Satisface el puerto BajaRoles.
+func (r *rolesMemoria) QuitarRol(sujeto string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.roles, sujeto)
 }
 
 // sinkLog implementa sesion.SinkEventos y acceso.SinkAlertas registrando en el
@@ -234,4 +250,26 @@ func (e *expedientesMemoria) registrarJuez(sujeto string, nivel expedientes.Nive
 // RegistrarJuez es la versión exportada para el provisioning desde el servidor.
 func (e *expedientesMemoria) RegistrarJuez(sujeto string, nivel expedientes.NivelAutorizacion) {
 	e.registrarJuez(sujeto, nivel)
+}
+
+// QuitarJuez retira al juez del padrón de habilitaciones (baja): deja de ser
+// elegible para sorteos y pierde su nivel de acceso (SEC-06).
+func (e *expedientesMemoria) QuitarJuez(sujeto string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.jueces, sujeto)
+	delete(e.niveles, sujeto)
+}
+
+// Reasignar cambia el juez asignado de una causa (re-sorteo tras una baja).
+func (e *expedientesMemoria) Reasignar(id string, nuevoJuez string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	exp, ok := e.exp[id]
+	if !ok {
+		return errors.New("gateway: expediente inexistente")
+	}
+	exp.JuezAsignado = nuevoJuez
+	e.exp[id] = exp
+	return nil
 }

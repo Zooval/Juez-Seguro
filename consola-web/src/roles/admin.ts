@@ -11,6 +11,13 @@ interface RespProvision {
   estado: string;
 }
 
+interface RespBaja {
+  identificador: string;
+  rol_anterior: string;
+  causas_reasignadas: number;
+  estado: string;
+}
+
 export function consolaAdmin(app: HTMLElement): void {
   const alta = campo("Correo institucional", {
     type: "email",
@@ -67,6 +74,48 @@ export function consolaAdmin(app: HTMLElement): void {
     }
   });
 
+  // --- Baja de cuentas (des-provisioning) ---
+  const bajaCorreo = campo("Correo de la cuenta a dar de baja", {
+    type: "email",
+    placeholder: "usuario@dominio-institucional",
+  });
+  const botonBaja = el("button", { className: "btn", textContent: "Dar de baja la cuenta" });
+  const seccionBaja = tarjeta("Dar de baja una cuenta", [
+    el("p", {
+      className: "ayuda",
+      textContent:
+        "Retira la cuenta del Padrón y su rol. Si es juez, sus causas PENDIENTES se re-sortean entre los jueces habilitados que quedan; si alguna no tiene reemplazo, la baja se rechaza (provisiona antes otro juez del nivel). Las causas resueltas conservan su registro.",
+    }),
+    bajaCorreo.fila,
+    el("p", {
+      className: "nota",
+      textContent:
+        "Recuerda también deshabilitar o borrar la cuenta en el directorio institucional (Entra ID): aquí se retira la autorización; el directorio retira la autenticación. No puedes darte de baja a ti mismo.",
+    }),
+    botonBaja,
+  ]);
+
+  botonBaja.addEventListener("click", async () => {
+    const identificador = bajaCorreo.input.value.trim();
+    if (!identificador) {
+      aviso(seccionBaja, "Ingresa el correo de la cuenta a dar de baja.", "error");
+      return;
+    }
+    if (!window.confirm(`¿Dar de baja la cuenta ${identificador}? Esta acción retira su rol y su acceso.`)) return;
+    botonBaja.disabled = true;
+    try {
+      const r = await postAutenticado<RespBaja>("/usuarios/baja", { identificador });
+      const reasignadas = r.causas_reasignadas > 0 ? ` Se re-sortearon ${r.causas_reasignadas} causa(s) pendiente(s).` : "";
+      aviso(seccionBaja, `Cuenta ${r.identificador} (${r.rol_anterior}) dada de baja.${reasignadas}`, "ok");
+      bajaCorreo.input.value = "";
+    } catch (e) {
+      const err = e as ErrorAPI;
+      aviso(seccionBaja, mensajeBaja(err), "error");
+    } finally {
+      botonBaja.disabled = false;
+    }
+  });
+
   const gobernanza = tarjeta("Cambios críticos (multifirma)", [
     el("p", {
       className: "ayuda",
@@ -76,7 +125,15 @@ export function consolaAdmin(app: HTMLElement): void {
     el("p", { className: "nota", textContent: "La ceremonia de aprobación se realiza fuera de línea; esta consola solo la registra." }),
   ]);
 
-  app.append(seccion, gobernanza);
+  app.append(seccion, seccionBaja, gobernanza);
+}
+
+function mensajeBaja(err: ErrorAPI): string {
+  if (err.estado === 409) return "Hay causas pendientes sin juez de reemplazo habilitado: provisiona otro juez del nivel y reintenta.";
+  if (err.estado === 404) return "La cuenta no existe en el Padrón.";
+  if (err.estado === 403) return "No autorizado: tu rol no puede gestionar usuarios.";
+  if (err.estado === 400) return "Petición inválida (¿intentaste darte de baja a ti mismo?).";
+  return `No se pudo dar de baja (${err.message}).`;
 }
 
 function mensajeAmable(err: ErrorAPI): string {

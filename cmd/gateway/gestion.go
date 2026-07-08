@@ -287,6 +287,115 @@ func (s *Servidor) provisionarUsuario(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type peticionBaja struct {
+	Sesion        tokenSesion `json:"sesion"`
+	Identificador string      `json:"identificador"`
+}
+
+// darDeBajaUsuario retira una cuenta del sistema (des-provisioning por el
+// Administrador): rol, Padrón y —si es juez— padrón de habilitaciones, con
+// RE-SORTEO de sus causas pendientes entre los jueces que quedan. La operación
+// FALLA CERRADA sin mutar nada si alguna causa pendiente quedaría sin juez
+// habilitado (409): primero se provisiona el reemplazo, luego se da la baja.
+// Un administrador no puede darse de baja a sí mismo (ancla anti-bloqueo:
+// siempre queda al menos un administrador). Las causas resueltas no se tocan
+// (registro histórico). Todo queda auditado.
+func (s *Servidor) darDeBajaUsuario(w http.ResponseWriter, r *http.Request) {
+	if s.bajaCuentas == nil || s.bajaRoles == nil {
+		responderError(w, http.StatusServiceUnavailable, "baja de cuentas no disponible")
+		return
+	}
+	var pet peticionBaja
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	actor, rolActor, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	if err := acceso.Autorizar(rolActor, acceso.FuncGestionarUsuarios); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para gestionar usuarios")
+		return
+	}
+	objetivo := strings.TrimSpace(pet.Identificador)
+	if objetivo == "" {
+		responderError(w, http.StatusBadRequest, "se requiere el identificador de la cuenta")
+		return
+	}
+	if objetivo == actor {
+		responderError(w, http.StatusBadRequest, "no puedes dar de baja tu propia cuenta")
+		return
+	}
+	rolObjetivo, existe := s.almacenRoles.RolDe(objetivo)
+	if !existe {
+		responderError(w, http.StatusNotFound, "la cuenta no existe en el padrón")
+		return
+	}
+
+	// Si es juez, planificar el re-sorteo de TODAS sus causas pendientes ANTES
+	// de mutar nada: si alguna queda sin candidato, la baja se rechaza entera.
+	type reasignacion struct {
+		expedienteID string
+		nuevoJuez    string
+	}
+	var plan []reasignacion
+	if rolObjetivo == acceso.RolJuez && s.gestionExp != nil {
+		for _, exp := range s.gestionExp.DeJuez(objetivo) {
+			if exp.Estado != expedientes.EstadoPendiente {
+				continue
+			}
+			candidatos := make([]string, 0)
+			for _, j := range s.gestionExp.JuecesElegibles(exp.NivelRequerido) {
+				if j != objetivo {
+					candidatos = append(candidatos, j)
+				}
+			}
+			nuevo, err := expedientes.Sortear(candidatos, s.fuenteSorteo)
+			if err != nil {
+				responderError(w, http.StatusConflict,
+					"la cuenta tiene causas pendientes sin juez de reemplazo habilitado; provisiona otro juez del nivel antes de la baja")
+				return
+			}
+			plan = append(plan, reasignacion{expedienteID: exp.ID, nuevoJuez: nuevo})
+		}
+		// Primero fuera del padrón de habilitaciones (ya no es elegible ni
+		// conserva nivel de acceso), luego las reasignaciones planificadas.
+		s.gestionExp.QuitarJuez(objetivo)
+		for _, p := range plan {
+			if err := s.gestionExp.Reasignar(p.expedienteID, p.nuevoJuez); err != nil {
+				responderError(w, http.StatusInternalServerError, "no se pudo reasignar una causa pendiente")
+				return
+			}
+			if s.auditoria != nil {
+				s.auditoria.Registrar(auditoria.Evento{
+					Marca:            time.Now(),
+					Tipo:             "expediente_reasignado",
+					Sujeto:           p.nuevoJuez,
+					EstadoValidacion: p.expedienteID,
+				})
+			}
+		}
+	}
+
+	s.bajaRoles.QuitarRol(objetivo)
+	s.bajaCuentas.Eliminar(objetivo)
+	if s.auditoria != nil {
+		s.auditoria.Registrar(auditoria.Evento{
+			Marca:            time.Now(),
+			Tipo:             "cuenta_baja",
+			Sujeto:           objetivo,
+			EstadoValidacion: string(rolObjetivo),
+		})
+	}
+	responderJSON(w, http.StatusOK, map[string]any{
+		"identificador":      objetivo,
+		"rol_anterior":       string(rolObjetivo),
+		"causas_reasignadas": len(plan),
+		"estado":             "baja",
+	})
+}
+
 // nivelDesde traduce el nivel numérico de la petición al tipo del dominio,
 // rechazando valores fuera del rango público/reservado/secreto.
 func nivelDesde(n int) (expedientes.NivelAutorizacion, error) {
