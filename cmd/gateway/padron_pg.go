@@ -69,6 +69,17 @@ func (p *padronPG) Registrar(identificador string) {
 	}
 }
 
+// Eliminar retira la identidad del Padrón (des-provisioning). Idempotente.
+func (p *padronPG) Eliminar(identificador string) {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	if _, err := p.pool.Exec(ctx,
+		`DELETE FROM padron.cuentas WHERE identificador = $1`, identificador,
+	); err != nil {
+		log.Printf("gateway: eliminando cuenta del padrón: %v", err)
+	}
+}
+
 // Vacio indica si el Padrón no tiene ninguna cuenta (bootstrap de génesis).
 func (p *padronPG) Vacio() (bool, error) {
 	ctx, cancel := contextoPadron()
@@ -117,6 +128,19 @@ func (r *rolesPG) AsignarRol(sujeto string, rol acceso.Rol) {
 		sujeto, string(rol),
 	); err != nil {
 		log.Printf("gateway: asignando rol: %v", err)
+	}
+}
+
+// QuitarRol retira el rol vigente del sujeto (baja). Idempotente; un error de
+// base queda en el log (el estado de denegación por defecto no cambia: sin fila
+// no hay rol).
+func (r *rolesPG) QuitarRol(sujeto string) {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	if _, err := r.pool.Exec(ctx,
+		`DELETE FROM padron.roles WHERE identificador = $1`, sujeto,
+	); err != nil {
+		log.Printf("gateway: quitando rol: %v", err)
 	}
 }
 
@@ -282,4 +306,33 @@ func (x *expedientesPG) RegistrarJuez(sujeto string, nivel expedientes.NivelAuto
 	); err != nil {
 		log.Printf("gateway: registrando juez: %v", err)
 	}
+}
+
+// QuitarJuez retira al juez del padrón de habilitaciones (baja): deja de ser
+// elegible para sorteos y pierde su nivel de acceso (SEC-06). Idempotente.
+func (x *expedientesPG) QuitarJuez(sujeto string) {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	if _, err := x.pool.Exec(ctx,
+		`DELETE FROM padron.jueces WHERE identificador = $1`, sujeto,
+	); err != nil {
+		log.Printf("gateway: quitando juez: %v", err)
+	}
+}
+
+// Reasignar cambia el juez asignado de una causa (re-sorteo tras una baja).
+func (x *expedientesPG) Reasignar(id string, nuevoJuez string) error {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	etiqueta, err := x.pool.Exec(ctx,
+		`UPDATE padron.expedientes SET juez_asignado = $2 WHERE id = $1`,
+		id, nuevoJuez,
+	)
+	if err != nil {
+		return err
+	}
+	if etiqueta.RowsAffected() == 0 {
+		return errors.New("gateway: expediente inexistente")
+	}
+	return nil
 }

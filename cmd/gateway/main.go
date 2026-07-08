@@ -42,7 +42,7 @@ func main() {
 
 	// Almacenes del Padrón (cuentas/roles/expedientes): PostgreSQL persistente si
 	// GATEWAY_PADRON_DSN está configurado; en memoria (solo desarrollo) si no.
-	repoPadron, altaCuentas, almacenRoles, almacenExp, gestionExp, cierrePadron := almacenesDesdeEnv()
+	repoPadron, altaCuentas, bajaCuentas, almacenRoles, bajaRoles, almacenExp, gestionExp, cierrePadron := almacenesDesdeEnv()
 	if cierrePadron != nil {
 		defer cierrePadron()
 	}
@@ -59,6 +59,7 @@ func main() {
 		ConExpedientes(almacenExp).
 		ConGestionExpedientes(gestionExp).
 		ConProvisioning(altaCuentas, gestorRoles).
+		ConBaja(bajaCuentas, bajaRoles).
 		ConDominios(dominiosPermitidos())
 	if pol, ok := politicaGobernanzaDesdeEnv(); ok {
 		servidor.ConGobernanza(pol)
@@ -110,7 +111,7 @@ func main() {
 // variable, cae a memoria (solo desarrollo) con el génesis siempre sembrado.
 // Si la base está configurada pero no responde, el gateway NO arranca (falla
 // cerrado: degradar en silencio a memoria sería una regresión de seguridad).
-func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, acceso.AlmacenRoles, AlmacenExpedientes, GestionExpedientes, func()) {
+func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuentas, acceso.AlmacenRoles, BajaRoles, AlmacenExpedientes, GestionExpedientes, func()) {
 	dsn := strings.TrimSpace(os.Getenv("GATEWAY_PADRON_DSN"))
 	if dsn == "" {
 		p := &padronMemoria{}
@@ -118,7 +119,7 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, acceso.Al
 		e := &expedientesMemoria{}
 		sembrarGenesis(p, r, e)
 		log.Println("gateway: padrón EN MEMORIA (solo desarrollo): las cuentas se pierden al reiniciar")
-		return p, p, r, e, e, nil
+		return p, p, p, r, r, e, e, nil
 	}
 
 	pool, err := pgxpool.New(context.Background(), dsn)
@@ -139,7 +140,7 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, acceso.Al
 	} else {
 		log.Println("gateway: padrón persistente (PostgreSQL); las cuentas provisionadas se conservan")
 	}
-	return p, p, r, e, e, pool.Close
+	return p, p, p, r, r, e, e, pool.Close
 }
 
 // sembrarGenesis siembra el arranque del sistema: el Administrador raíz (ancla

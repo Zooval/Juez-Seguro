@@ -52,6 +52,7 @@ func gatewayGestion(t *testing.T, sorteo expedientes.FuenteAleatoria) (*Servidor
 		ConExpedientes(store).
 		ConGestionExpedientes(store).
 		ConProvisioning(padron, gestor).
+		ConBaja(padron, roles).
 		ConFuenteSorteo(sorteo)
 	return srv, roles, store
 }
@@ -213,6 +214,125 @@ func TestDominioAceptadoSinRestriccionPermiteTodo(t *testing.T) {
 	}
 	if !srv.dominioAceptado("m.andrade@EPN.EDU.EC") {
 		t.Fatal("la comparación de dominio debe ser insensible a mayúsculas")
+	}
+}
+
+func TestBajaJuezReasignaPendientesYLoRetiraDeTodo(t *testing.T) {
+	srv, roles, store := gatewayGestion(t, sorteoFijo{indice: 0})
+	// Causa PENDIENTE de azul (reservada: rojo, de nivel secreto, puede recibirla)
+	// y una RESUELTA que debe conservar su registro histórico intacto.
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-P", Numero: "2026-1", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+	})
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-R", Numero: "2026-2", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoResuelto,
+	})
+
+	// Sesión viva del juez ANTES de la baja: debe quedar inservible después.
+	tokAzul := identificar(t, srv, "juez.azul@tribunal")
+
+	tok := identificar(t, srv, "admin@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "juez.azul@tribunal"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("la baja debería dar 200, dio %d %s", rec.Code, rec.Body)
+	}
+
+	// La pendiente se re-sorteó al único candidato restante (rojo); la resuelta
+	// conserva al juez original (registro histórico).
+	if exp, _ := store.Expediente("EXP-P"); exp.JuezAsignado != "juez.rojo@tribunal" {
+		t.Fatalf("la causa pendiente debió reasignarse a juez.rojo: %+v", exp)
+	}
+	if exp, _ := store.Expediente("EXP-R"); exp.JuezAsignado != "juez.azul@tribunal" {
+		t.Fatalf("la causa resuelta no debe tocarse: %+v", exp)
+	}
+	// Fuera del padrón de habilitaciones, del rol y de las cuentas.
+	if contiene(store.JuecesElegibles(expedientes.NivelPublico), "juez.azul@tribunal") {
+		t.Fatal("el juez dado de baja no debe seguir siendo elegible para sorteos")
+	}
+	if _, tiene := roles.RolDe("juez.azul@tribunal"); tiene {
+		t.Fatal("el juez dado de baja no debe conservar rol")
+	}
+	// Su sesión previa ya no autoriza nada (sin rol = denegación por defecto).
+	rec = peticion(t, srv, "/mis-expedientes", peticionMisExpedientes{Sesion: tokAzul})
+	if rec.Code != http.StatusForbidden && rec.Code != http.StatusUnauthorized {
+		t.Fatalf("una cuenta dada de baja no debe operar; dio %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBajaJuezSinReemplazoFallaCerradaSinMutar(t *testing.T) {
+	srv, roles, store := gatewayGestion(t, sorteoFijo{indice: 0})
+	// Causa SECRETA pendiente de rojo: azul (reservado) no alcanza el nivel, no
+	// hay reemplazo → la baja entera debe rechazarse sin tocar nada.
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-S", Numero: "2026-3", JuezAsignado: "juez.rojo@tribunal",
+		NivelRequerido: expedientes.NivelSecreto, Estado: expedientes.EstadoPendiente,
+	})
+
+	tok := identificar(t, srv, "admin@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "juez.rojo@tribunal"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("sin juez de reemplazo la baja debería dar 409, dio %d %s", rec.Code, rec.Body)
+	}
+	// Nada mutó: sigue con rol, elegible y con su causa.
+	if _, tiene := roles.RolDe("juez.rojo@tribunal"); !tiene {
+		t.Fatal("la baja rechazada no debe quitar el rol")
+	}
+	if !contiene(store.JuecesElegibles(expedientes.NivelSecreto), "juez.rojo@tribunal") {
+		t.Fatal("la baja rechazada no debe quitar la elegibilidad")
+	}
+	if exp, _ := store.Expediente("EXP-S"); exp.JuezAsignado != "juez.rojo@tribunal" {
+		t.Fatalf("la baja rechazada no debe reasignar causas: %+v", exp)
+	}
+}
+
+func TestBajaDenegadaSiNoEsAdmin(t *testing.T) {
+	srv, _, _ := gatewayGestion(t, sorteoFijo{})
+	tok := identificar(t, srv, "secretario@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "juez.azul@tribunal"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("solo el admin da de baja; dio %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBajaPropiaDenegada(t *testing.T) {
+	srv, roles, _ := gatewayGestion(t, sorteoFijo{})
+	tok := identificar(t, srv, "admin@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "admin@tribunal"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("la auto-baja debe rechazarse (ancla anti-bloqueo); dio %d %s", rec.Code, rec.Body)
+	}
+	if _, tiene := roles.RolDe("admin@tribunal"); !tiene {
+		t.Fatal("el admin debe conservar su rol tras el rechazo")
+	}
+}
+
+func TestBajaCuentaInexistenteDa404(t *testing.T) {
+	srv, _, _ := gatewayGestion(t, sorteoFijo{})
+	tok := identificar(t, srv, "admin@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "fantasma@tribunal"})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("una cuenta inexistente debería dar 404, dio %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBajaDeRolNoJuezNoTocaExpedientes(t *testing.T) {
+	srv, roles, store := gatewayGestion(t, sorteoFijo{})
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-X", Numero: "2026-4", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+	})
+	tok := identificar(t, srv, "admin@tribunal")
+	rec := peticion(t, srv, "/usuarios/baja", peticionBaja{Sesion: tok, Identificador: "secretario@tribunal"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("la baja de un secretario debería dar 200, dio %d %s", rec.Code, rec.Body)
+	}
+	if _, tiene := roles.RolDe("secretario@tribunal"); tiene {
+		t.Fatal("el secretario dado de baja no debe conservar rol")
+	}
+	if exp, _ := store.Expediente("EXP-X"); exp.JuezAsignado != "juez.azul@tribunal" {
+		t.Fatalf("la baja de un no-juez no debe tocar causas: %+v", exp)
 	}
 }
 

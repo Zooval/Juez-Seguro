@@ -28,18 +28,37 @@ type AlmacenExpedientes interface {
 }
 
 // GestionExpedientes administra el ciclo de la causa: alta (Secretario), listado
-// por juez (SEC-06) y padrón de jueces elegibles para el sorteo de asignación.
+// por juez (SEC-06), padrón de jueces elegibles para el sorteo de asignación, y
+// la baja de un juez con reasignación de sus causas (des-provisioning).
 type GestionExpedientes interface {
 	Crear(exp expedientes.Expediente) error
 	DeJuez(sujeto string) []expedientes.Expediente
 	JuecesElegibles(nivel expedientes.NivelAutorizacion) []string
 	RegistrarJuez(sujeto string, nivel expedientes.NivelAutorizacion)
+	// QuitarJuez retira al juez del padrón de habilitaciones: deja de ser
+	// elegible para sorteos y pierde su nivel de acceso (SEC-06).
+	QuitarJuez(sujeto string)
+	// Reasignar cambia el juez asignado de una causa (re-sorteo tras una baja).
+	Reasignar(id string, nuevoJuez string) error
 }
 
 // AltaCuentas da de alta una identidad en el Padrón (provisioning por el
 // administrador). La asignación de rol va aparte, por GestorRoles (con traza).
 type AltaCuentas interface {
 	Registrar(identificador string)
+}
+
+// BajaCuentas elimina una identidad del Padrón (des-provisioning). La cuenta
+// deja de identificarse; el acceso en el proveedor de identidad (Entra) se
+// revoca aparte, en el directorio.
+type BajaCuentas interface {
+	Eliminar(identificador string)
+}
+
+// BajaRoles retira el rol vigente de un sujeto (sin rol no se autoriza ninguna
+// función: denegación por defecto, SEC-01).
+type BajaRoles interface {
+	QuitarRol(sujeto string)
 }
 
 // Publicador encola un mensaje para procesamiento asíncrono. Lo implementa el
@@ -64,6 +83,8 @@ type Servidor struct {
 	expedientes   AlmacenExpedientes // opcional; nil deshabilita POST /expediente
 	gestionExp    GestionExpedientes // opcional; nil deshabilita alta/listado de causas
 	altaCuentas   AltaCuentas        // opcional; nil deshabilita provisioning
+	bajaCuentas   BajaCuentas        // opcional; nil deshabilita la baja de cuentas
+	bajaRoles     BajaRoles          // opcional; nil deshabilita la baja de cuentas
 	gestorRoles   *acceso.GestorRoles
 	// politicaGobernanza guarda la política multifirma de cambios críticos (SEC-30);
 	// nil deshabilita POST /gobernanza/cambio-critico (503).
@@ -141,6 +162,15 @@ func (s *Servidor) ConProvisioning(alta AltaCuentas, gestor *acceso.GestorRoles)
 	return s
 }
 
+// ConBaja habilita la baja de cuentas (des-provisioning por el administrador):
+// retiro del Padrón, del rol y —si es juez— del padrón de habilitaciones, con
+// re-sorteo de sus causas pendientes.
+func (s *Servidor) ConBaja(cuentas BajaCuentas, roles BajaRoles) *Servidor {
+	s.bajaCuentas = cuentas
+	s.bajaRoles = roles
+	return s
+}
+
 // ConGobernanza habilita el guardián multifirma de cambios críticos (SEC-30) con
 // la política dada (aprobadores autorizados + umbral m-de-n).
 func (s *Servidor) ConGobernanza(p gobernanza.Politica) *Servidor {
@@ -206,6 +236,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /expedientes", s.crearExpediente)
 	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
 	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
+	mux.HandleFunc("POST /usuarios/baja", s.darDeBajaUsuario)
 	mux.HandleFunc("POST /gobernanza/cambio-critico", s.cambioCritico)
 	mux.HandleFunc("GET /oauth/login", s.oauthLogin)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
