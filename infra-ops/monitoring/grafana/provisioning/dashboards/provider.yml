@@ -1,0 +1,11 @@
+# Carga automática de los dashboards de /var/lib/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: "juez-seguro"
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,7 @@ func gatewayGestion(t *testing.T, sorteo expedientes.FuenteAleatoria) (*Servidor
 		ConGestionExpedientes(store).
 		ConProvisioning(padron, gestor).
 		ConBaja(padron, roles).
+		ConMensajes(&mensajesMemoria{}).
 		ConFuenteSorteo(sorteo)
 	return srv, roles, store
 }
@@ -431,6 +433,68 @@ func TestEmitirFalloSinExpedienteSigueFuncionando(t *testing.T) {
 	}
 	if pub.publicados != 1 {
 		t.Fatal("el fallo debió encolarse")
+	}
+}
+
+func TestMensajeriaHiloEntreSecretariaYDespacho(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-M", Numero: "2026-20", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+	})
+
+	// La secretaría escribe al despacho de la causa (sin saber quién es el juez).
+	tokSec := identificar(t, srv, "secretario@tribunal")
+	rec := peticion(t, srv, "/mensajes", peticionEnviarMensaje{Sesion: tokSec, ExpedienteID: "EXP-M", Texto: "Se agregó el parte policial al expediente."})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("secretaría debería poder escribir; dio %d %s", rec.Code, rec.Body)
+	}
+	// El juez ponente responde.
+	tokJuez := identificar(t, srv, "juez.azul@tribunal")
+	rec = peticion(t, srv, "/mensajes", peticionEnviarMensaje{Sesion: tokJuez, ExpedienteID: "EXP-M", Texto: "Recibido; señalaré audiencia."})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("el juez asignado debería poder escribir; dio %d %s", rec.Code, rec.Body)
+	}
+
+	// El hilo muestra funciones, nunca identidades.
+	rec = peticion(t, srv, "/mensajes/hilo", peticionHilo{Sesion: tokSec, ExpedienteID: "EXP-M"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("el hilo debería leerse; dio %d %s", rec.Code, rec.Body)
+	}
+	var hilo []mensajeVista
+	_ = json.Unmarshal(rec.Body.Bytes(), &hilo)
+	if len(hilo) != 2 || hilo[0].Remitente != remitenteSecretaria || hilo[1].Remitente != remitenteDespacho {
+		t.Fatalf("hilo inesperado: %+v", hilo)
+	}
+	if strings.Contains(rec.Body.String(), "juez.azul") {
+		t.Fatal("la identidad del juez no debe aparecer en el hilo")
+	}
+}
+
+func TestMensajeriaDeniegaJuezAjenoYOtrosRoles(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-N", Numero: "2026-21", JuezAsignado: "juez.rojo@tribunal",
+		NivelRequerido: expedientes.NivelSecreto, Estado: expedientes.EstadoPendiente,
+	})
+
+	// Un juez NO asignado no participa (ni leyendo).
+	tok := identificar(t, srv, "juez.azul@tribunal")
+	if rec := peticion(t, srv, "/mensajes/hilo", peticionHilo{Sesion: tok, ExpedienteID: "EXP-N"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("un juez ajeno no debe leer el hilo; dio %d %s", rec.Code, rec.Body)
+	}
+	// El administrador tampoco (separación de funciones).
+	tok = identificar(t, srv, "admin@tribunal")
+	if rec := peticion(t, srv, "/mensajes", peticionEnviarMensaje{Sesion: tok, ExpedienteID: "EXP-N", Texto: "hola"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("el admin no participa en la mensajería; dio %d %s", rec.Code, rec.Body)
+	}
+	// Causa inexistente → 404; mensaje vacío → 400.
+	tok = identificar(t, srv, "secretario@tribunal")
+	if rec := peticion(t, srv, "/mensajes", peticionEnviarMensaje{Sesion: tok, ExpedienteID: "EXP-NO", Texto: "x"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("causa inexistente debería dar 404; dio %d", rec.Code)
+	}
+	if rec := peticion(t, srv, "/mensajes", peticionEnviarMensaje{Sesion: tok, ExpedienteID: "EXP-N", Texto: "   "}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("mensaje vacío debería dar 400; dio %d", rec.Code)
 	}
 }
 

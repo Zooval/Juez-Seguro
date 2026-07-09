@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"juezseguro/core/internal/acceso"
+	"juezseguro/core/internal/cifrado"
 	"juezseguro/core/internal/expedientes"
 )
 
@@ -335,6 +336,85 @@ func (x *expedientesPG) Reasignar(id string, nuevoJuez string) error {
 		return errors.New("gateway: expediente inexistente")
 	}
 	return nil
+}
+
+// mensajesPG implementa AlmacenMensajes con cifrado en reposo: el texto se
+// guarda como AES-256-GCM (clave GATEWAY_CLAVE_MENSAJES); un vuelco de la base
+// no expone el contenido de los hilos. La tabla se crea de forma perezosa
+// (CREATE TABLE IF NOT EXISTS) para que el despliegue sobre un volumen ya
+// migrado no requiera intervención manual.
+type mensajesPG struct {
+	pool     *pgxpool.Pool
+	cifrador *cifrado.Cifrador
+}
+
+func nuevoMensajesPG(pool *pgxpool.Pool, c *cifrado.Cifrador) (*mensajesPG, error) {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS padron.mensajes (
+			id            BIGSERIAL PRIMARY KEY,
+			expediente_id TEXT        NOT NULL,
+			remitente     TEXT        NOT NULL,
+			cuerpo        BYTEA       NOT NULL,
+			creado_en     TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`); err != nil {
+		return nil, err
+	}
+	if _, err := pool.Exec(ctx,
+		`CREATE INDEX IF NOT EXISTS mensajes_expediente ON padron.mensajes (expediente_id, id)`); err != nil {
+		return nil, err
+	}
+	return &mensajesPG{pool: pool, cifrador: c}, nil
+}
+
+func (m *mensajesPG) Guardar(msg MensajeCausa) error {
+	cuerpo, err := m.cifrador.Cifrar([]byte(msg.Texto))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	_, err = m.pool.Exec(ctx,
+		`INSERT INTO padron.mensajes (expediente_id, remitente, cuerpo, creado_en)
+		 VALUES ($1, $2, $3, $4)`,
+		msg.ExpedienteID, msg.Remitente, cuerpo, msg.EnviadoEn,
+	)
+	return err
+}
+
+func (m *mensajesPG) DeCausa(expedienteID string, limite int) ([]MensajeCausa, error) {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	filas, err := m.pool.Query(ctx,
+		`SELECT remitente, cuerpo, creado_en FROM (
+		   SELECT remitente, cuerpo, creado_en, id FROM padron.mensajes
+		    WHERE expediente_id = $1 ORDER BY id DESC LIMIT $2
+		 ) ultimos ORDER BY id ASC`,
+		expedienteID, limite)
+	if err != nil {
+		return nil, err
+	}
+	defer filas.Close()
+	var lista []MensajeCausa
+	for filas.Next() {
+		var msg MensajeCausa
+		var cuerpo []byte
+		if err := filas.Scan(&msg.Remitente, &cuerpo, &msg.EnviadoEn); err != nil {
+			return nil, err
+		}
+		texto, err := m.cifrador.Descifrar(cuerpo)
+		if err != nil {
+			// Falla cerrada por mensaje: un registro ilegible (clave rotada o
+			// dato alterado) se omite y queda en el log, sin tumbar el hilo.
+			log.Printf("gateway: mensaje ilegible en la causa %s: %v", expedienteID, err)
+			continue
+		}
+		msg.ExpedienteID = expedienteID
+		msg.Texto = string(texto)
+		lista = append(lista, msg)
+	}
+	return lista, filas.Err()
 }
 
 // MarcarResuelto cierra el ciclo de la causa (pendiente → resuelto) cuando el

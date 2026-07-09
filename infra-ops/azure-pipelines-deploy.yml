@@ -96,6 +96,8 @@ stages:
                         printf "AZURE_STORAGE_CONNECTION_STRING='%s'\n" "$AZURE_STORAGE_CONNECTION_STRING"
                         printf "AZURE_BLOB_CONTAINER='%s'\n"            "$AZURE_BLOB_CONTAINER"
                         printf "RETENCION_DIAS='%s'\n"                  "$RETENCION_DIAS"
+                        printf "GRAFANA_ADMIN_PASSWORD='%s'\n"          "$GRAFANA_ADMIN_PASSWORD"
+                        printf "GATEWAY_CLAVE_MENSAJES='%s'\n"          "$GATEWAY_CLAVE_MENSAJES"
                       } > "$(Agent.TempDirectory)/juez.env"
                       echo "Variables escritas: $(grep -c '=' "$(Agent.TempDirectory)/juez.env")"
                   env:
@@ -128,6 +130,8 @@ stages:
                     AZURE_STORAGE_CONNECTION_STRING: $(AZURE_STORAGE_CONNECTION_STRING)
                     AZURE_BLOB_CONTAINER: $(AZURE_BLOB_CONTAINER)
                     RETENCION_DIAS: $(RETENCION_DIAS)
+                    GRAFANA_ADMIN_PASSWORD: $(GRAFANA_ADMIN_PASSWORD)
+                    GATEWAY_CLAVE_MENSAJES: $(GATEWAY_CLAVE_MENSAJES)
 
                 # 2) Copiar el .env generado a la VM por SSH.
                 - task: CopyFilesOverSSH@0

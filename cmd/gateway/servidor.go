@@ -88,6 +88,7 @@ type Servidor struct {
 	altaCuentas   AltaCuentas        // opcional; nil deshabilita provisioning
 	bajaCuentas   BajaCuentas        // opcional; nil deshabilita la baja de cuentas
 	bajaRoles     BajaRoles          // opcional; nil deshabilita la baja de cuentas
+	mensajes      AlmacenMensajes    // opcional; nil deshabilita la mensajería del despacho
 	gestorRoles   *acceso.GestorRoles
 	// politicaGobernanza guarda la política multifirma de cambios críticos (SEC-30);
 	// nil deshabilita POST /gobernanza/cambio-critico (503).
@@ -174,6 +175,13 @@ func (s *Servidor) ConBaja(cuentas BajaCuentas, roles BajaRoles) *Servidor {
 	return s
 }
 
+// ConMensajes habilita la mensajería del despacho (hilo por causa entre la
+// secretaría y el juez ponente, con remitentes por función y cifrado en reposo).
+func (s *Servidor) ConMensajes(a AlmacenMensajes) *Servidor {
+	s.mensajes = a
+	return s
+}
+
 // ConGobernanza habilita el guardián multifirma de cambios críticos (SEC-30) con
 // la política dada (aprobadores autorizados + umbral m-de-n).
 func (s *Servidor) ConGobernanza(p gobernanza.Politica) *Servidor {
@@ -240,6 +248,8 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
 	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
 	mux.HandleFunc("POST /usuarios/baja", s.darDeBajaUsuario)
+	mux.HandleFunc("POST /mensajes", s.enviarMensaje)
+	mux.HandleFunc("POST /mensajes/hilo", s.hiloMensajes)
 	mux.HandleFunc("POST /gobernanza/cambio-critico", s.cambioCritico)
 	mux.HandleFunc("GET /oauth/login", s.oauthLogin)
 	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)

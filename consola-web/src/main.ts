@@ -53,6 +53,17 @@ function mostrarLogin(app: HTMLElement, motivo?: string): void {
   const boton = el("button", { className: "btn btn-grande", textContent: "Ingresar con cuenta institucional" });
   boton.addEventListener("click", () => irALogin());
 
+  // Cambio de contraseña: lo gestiona el proveedor de identidad institucional
+  // (esta plataforma nunca conoce ni almacena contraseñas). El enlace lleva al
+  // autoservicio del proveedor; el restablecimiento lo atiende el administrador.
+  const cambiar = el("a", {
+    className: "enlace",
+    textContent: "Cambiar mi contraseña",
+    href: "https://mysignins.microsoft.com/security-info/password/change",
+    target: "_blank",
+    rel: "noopener noreferrer",
+  });
+
   const caja = el("section", { className: "login" }, [
     el("h1", { textContent: "Acceso a la plataforma judicial" }),
     el("p", {
@@ -61,6 +72,10 @@ function mostrarLogin(app: HTMLElement, motivo?: string): void {
     }),
     ...(motivo ? [el("p", { className: "aviso aviso-error", textContent: motivo })] : []),
     boton,
+    el("p", { className: "nota" }, [
+      "¿Olvidaste tu contraseña o no puedes ingresar? Comunícate con el administrador del sistema. ",
+      cambiar,
+    ]),
   ]);
   app.append(caja);
 }
