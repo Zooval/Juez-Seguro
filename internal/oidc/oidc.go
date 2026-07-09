@@ -125,6 +125,11 @@ func (a *Autenticador) IniciarLogin() (Solicitud, error) {
 	url := a.oauth.AuthCodeURL(estado,
 		oauth2.S256ChallengeOption(verificadorPKCE),
 		gooidc.Nonce(nonce),
+		// El IdP debe mostrar SIEMPRE el selector de cuenta: sin esto, la
+		// sesión previa del proveedor (que vive horas) re-ingresa sola con la
+		// última cuenta aunque el usuario haya salido de la consola, lo que
+		// impide cambiar de cuenta en equipos compartidos.
+		oauth2.SetAuthURLParam("prompt", "select_account"),
 	)
 	return Solicitud{Estado: estado, URL: url}, nil
 }

@@ -141,6 +141,11 @@ func TestFlujoCompletoEntregaCorreo(t *testing.T) {
 	if q.Get("state") != sol.Estado || q.Get("nonce") == "" {
 		t.Fatal("la URL debe llevar estado y nonce")
 	}
+	// Selector de cuenta obligatorio: sin él, la sesión previa del IdP
+	// re-ingresa sola con la última cuenta y no se puede cambiar de usuario.
+	if q.Get("prompt") != "select_account" {
+		t.Fatal("la URL debe exigir el selector de cuenta (prompt=select_account)")
+	}
 
 	f.claimsValidos(nonceDe(t, sol), "M.Andrade@EPN.edu.ec")
 	ident, err := a.Completar(context.Background(), sol.Estado, "codigo-falso")
