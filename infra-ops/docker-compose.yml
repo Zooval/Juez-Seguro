@@ -428,6 +428,37 @@ services:
     restart: unless-stopped
     logging: *registro-acotado
 
+  # Loki almacena los logs; Promtail los recoge de todos los contenedores y se
+  # los envía. Grafana los consulta (pestaña "Logs"). Sin puertos publicados:
+  # solo la red interna de observabilidad los alcanza.
+  loki:
+    image: grafana/loki:3.4.2
+    container_name: juez-loki
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./monitoring/loki/config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+    networks:
+      - observabilidad
+    restart: unless-stopped
+    logging: *registro-acotado
+
+  promtail:
+    image: grafana/promtail:3.4.2
+    container_name: juez-promtail
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ./monitoring/promtail/config.yml:/etc/promtail/config.yml:ro
+      # Descubre los contenedores y lee sus logs por el socket de Docker (solo
+      # lectura). No necesita privilegios ni acceso a cgroups.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - observabilidad
+    depends_on:
+      - loki
+    restart: unless-stopped
+    logging: *registro-acotado
+
   grafana:
     image: grafana/grafana:11.6.0
     container_name: juez-grafana
@@ -465,6 +496,7 @@ volumes:
   caddy-config:
   prometheus-data:
   grafana-data:
+  loki-data:
 
 # Redes separadas: ningún servicio de "almacenamiento" comparte segmento con
 # "nucleo". Los microservicios que se añadan luego se unirán a ambas según

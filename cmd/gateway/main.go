@@ -36,17 +36,19 @@ func main() {
 	puerto := envODefault("GATEWAY_PUERTO", "8080")
 
 	nonces := &noncesMemoria{}
-	// Registro de auditoría consultable (SEC-20): los eventos de sesión y los
-	// bloqueos se vuelcan aquí (además del log) para que el auditor los consulte.
-	registro := auditoria.NuevoRegistroMemoria()
-	sink := sinkAuditoria{registro: registro}
 
-	// Almacenes del Padrón (cuentas/roles/expedientes): PostgreSQL persistente si
-	// GATEWAY_PADRON_DSN está configurado; en memoria (solo desarrollo) si no.
-	repoPadron, altaCuentas, bajaCuentas, almacenRoles, bajaRoles, almacenExp, gestionExp, almacenMensajes, cierrePadron := almacenesDesdeEnv()
+	// Almacenes del Padrón (cuentas/roles/expedientes/auditoría): PostgreSQL
+	// persistente si GATEWAY_PADRON_DSN está configurado; en memoria (solo
+	// desarrollo) si no.
+	repoPadron, altaCuentas, bajaCuentas, almacenRoles, bajaRoles, almacenExp, gestionExp, almacenMensajes, registro, cierrePadron := almacenesDesdeEnv()
 	if cierrePadron != nil {
 		defer cierrePadron()
 	}
+
+	// Registro de auditoría consultable (SEC-20): los eventos de sesión y los
+	// bloqueos se vuelcan aquí (además del log) para que el auditor los consulte.
+	// Con el Padrón persistente, el historial SOBREVIVE a los reinicios.
+	sink := sinkAuditoria{registro: registro}
 
 	identificador := identidad.NuevoServicio(repoPadron)
 	autenticador := sesion.NuevoAutenticador([]byte(clave), nonces, sink)
@@ -129,7 +131,7 @@ func main() {
 // variable, cae a memoria (solo desarrollo) con el génesis siempre sembrado.
 // Si la base está configurada pero no responde, el gateway NO arranca (falla
 // cerrado: degradar en silencio a memoria sería una regresión de seguridad).
-func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuentas, acceso.AlmacenRoles, BajaRoles, AlmacenExpedientes, GestionExpedientes, AlmacenMensajes, func()) {
+func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuentas, acceso.AlmacenRoles, BajaRoles, AlmacenExpedientes, GestionExpedientes, AlmacenMensajes, auditoria.Registro, func()) {
 	dsn := strings.TrimSpace(os.Getenv("GATEWAY_PADRON_DSN"))
 	if dsn == "" {
 		p := &padronMemoria{}
@@ -137,7 +139,7 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 		e := &expedientesMemoria{}
 		sembrarGenesis(p, r, e)
 		log.Println("gateway: padrón EN MEMORIA (solo desarrollo): las cuentas se pierden al reiniciar")
-		return p, p, p, r, r, e, e, &mensajesMemoria{}, nil
+		return p, p, p, r, r, e, e, &mensajesMemoria{}, auditoria.NuevoRegistroMemoria(), nil
 	}
 
 	pool, err := pgxpool.New(context.Background(), dsn)
@@ -176,7 +178,19 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 	} else {
 		log.Println("gateway: GATEWAY_CLAVE_MENSAJES sin configurar; mensajería deshabilitada")
 	}
-	return p, p, p, r, r, e, e, mensajes, pool.Close
+
+	// Registro de auditoría consultable persistente (sobrevive a reinicios). Si
+	// la tabla no puede prepararse, se cae a memoria (la bitácora autoritativa
+	// es ms-auditoria; esta es la vista de conveniencia, no bloquea el arranque).
+	var registro auditoria.Registro
+	if reg, err := nuevoRegistroPG(pool); err != nil {
+		log.Printf("gateway: auditoría persistente no disponible (%v); usando memoria", err)
+		registro = auditoria.NuevoRegistroMemoria()
+	} else {
+		registro = reg
+		log.Println("gateway: auditoría consultable PERSISTENTE (sobrevive a reinicios)")
+	}
+	return p, p, p, r, r, e, e, mensajes, registro, pool.Close
 }
 
 // sembrarGenesis siembra el arranque del sistema: el Administrador raíz (ancla

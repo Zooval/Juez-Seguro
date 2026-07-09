@@ -1,0 +1,11 @@
+# Grafana arranca ya conectado a Loki, sin configuración manual: la pestaña
+# "Logs" (Explore) consulta los logs de los microservicios de una vez.
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false

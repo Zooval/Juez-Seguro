@@ -120,7 +120,7 @@ func (sinkLog) Alertar(evento, sujeto string) {
 // (SEC-20), conectando los eventos de sesión (SEC-04) y de bloqueo (SEC-05) con
 // la consulta del auditor (SEC-20).
 type sinkAuditoria struct {
-	registro *auditoria.RegistroMemoria
+	registro auditoria.Registro
 }
 
 func (s sinkAuditoria) RegistrarEvento(evento, sujeto string) {

@@ -97,8 +97,22 @@
           "legendFormat": "memoria total (host)"
         }
       ]
+    },
+    {
+      "id": 9,
+      "title": "Logs de los microservicios (Loki)",
+      "type": "logs",
+      "gridPos": { "h": 11, "w": 24, "x": 0, "y": 23 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "loki" },
+          "expr": "{contenedor=~\"juez-.+\"}"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,
-  "version": 2
+  "version": 3
 }
