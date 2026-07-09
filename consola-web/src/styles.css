@@ -134,6 +134,11 @@ main {
   color: var(--azul);
   font-weight: 600;
 }
+.titulo-hilo {
+  margin: 0.4rem 0 0.2rem;
+  color: var(--navy);
+  font-size: 1rem;
+}
 .hilo {
   max-height: 260px;
   overflow-y: auto;

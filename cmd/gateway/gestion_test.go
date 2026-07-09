@@ -436,6 +436,35 @@ func TestEmitirFalloSinExpedienteSigueFuncionando(t *testing.T) {
 	}
 }
 
+func TestExpedientesRecientesListaSinRevelarJuez(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-R1", Numero: "2026-30", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+		Partes: expedientes.Partes{Procesado: "Ana"}, CreadoEn: time.Now(),
+	})
+
+	// La secretaría ve la causa; un rol sin gestión de causas, no.
+	tok := identificar(t, srv, "secretario@tribunal")
+	rec := peticion(t, srv, "/expedientes/recientes", peticionMisExpedientes{Sesion: tok})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recientes debería dar 200, dio %d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "juez.azul") {
+		t.Fatal("la lista de causas no debe revelar al juez asignado")
+	}
+	var lista []resumenExpediente
+	_ = json.Unmarshal(rec.Body.Bytes(), &lista)
+	if len(lista) != 1 || lista[0].Numero != "2026-30" || lista[0].Procesado != "Ana" {
+		t.Fatalf("lista inesperada: %+v", lista)
+	}
+
+	tokJuez := identificar(t, srv, "juez.azul@tribunal")
+	if rec := peticion(t, srv, "/expedientes/recientes", peticionMisExpedientes{Sesion: tokJuez}); rec.Code != http.StatusForbidden {
+		t.Fatalf("un juez no gestiona causas; recientes debería dar 403, dio %d", rec.Code)
+	}
+}
+
 func TestMensajeriaHiloEntreSecretariaYDespacho(t *testing.T) {
 	srv, _, store := gatewayGestion(t, sorteoFijo{})
 	store.registrarExpediente(expedientes.Expediente{
