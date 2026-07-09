@@ -10,6 +10,7 @@
 
 import { postAutenticado, sesionActual, ErrorAPI } from "../api";
 import { areaTexto, aviso, campo, el, limpiar, selector, tarjeta } from "../ui";
+import { hiloMensajeria } from "./mensajeria";
 import { auditar, sanear, type ContextoEmision } from "./saneamiento";
 import {
   cargarClaveDesdeHex,
@@ -105,6 +106,7 @@ async function verDetalle(destino: HTMLElement, id: string): Promise<void> {
         dato("Estado", d.estado),
         emitir,
       ]),
+      hiloMensajeria(d.id, "Despacho"),
     );
   } catch (e) {
     limpiar(destino);

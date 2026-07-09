@@ -6,6 +6,7 @@
 
 import { postAutenticado, ErrorAPI } from "../api";
 import { areaTexto, aviso, campo, el, limpiar, selector, tarjeta } from "../ui";
+import { hiloMensajeria } from "./mensajeria";
 
 interface RespExpediente {
   id: string;
@@ -99,6 +100,7 @@ export function consolaSecretaria(app: HTMLElement): void {
       for (const c of [delito, procesado, victima, fiscalia, defensor]) c.input.value = "";
       for (const a of [acusacion, hechos, pruebas]) a.input.value = "";
       numero.input.value = generarNumeroCausa(); // propone el número de la siguiente causa
+      idHilo.input.value = r.id; // deja listo el hilo de la causa recién creada
     } catch (e) {
       const err = e as ErrorAPI;
       if (err.estado === 409) aviso(seccion, "No hay jueces habilitados para ese nivel, o la causa ya existe.", "error");
@@ -109,7 +111,30 @@ export function consolaSecretaria(app: HTMLElement): void {
     }
   });
 
-  app.append(seccion, acta);
+  // --- Mensajería del despacho: hilo por causa, sin conocer al juez ---
+  const idHilo = campo("Identificador del expediente", { placeholder: "EXP-… (aparece en el acta al ingresar la causa)" });
+  const abrirHilo = el("button", { className: "btn-plano", type: "button", textContent: "Abrir hilo" });
+  const contenedorHilo = el("div", { className: "detalle" });
+  const mensajeria = tarjeta("Mensajería del despacho", [
+    el("p", {
+      className: "ayuda",
+      textContent: "Comunica novedades procesales al despacho de una causa. El mensaje llega al juez ponente sin revelar su identidad.",
+    }),
+    idHilo.fila,
+    abrirHilo,
+    contenedorHilo,
+  ]);
+  abrirHilo.addEventListener("click", () => {
+    const id = idHilo.input.value.trim();
+    if (!id) {
+      aviso(mensajeria, "Ingresa el identificador del expediente (EXP-…).", "error");
+      return;
+    }
+    limpiar(contenedorHilo);
+    contenedorHilo.append(hiloMensajeria(id, "Secretaría"));
+  });
+
+  app.append(seccion, acta, mensajeria);
 }
 
 // mostrarActa previsualiza el acta de ingreso y sorteo con lo efectivamente

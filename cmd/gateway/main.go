@@ -21,6 +21,7 @@ import (
 
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
+	"juezseguro/core/internal/cifrado"
 	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/gobernanza"
@@ -42,7 +43,7 @@ func main() {
 
 	// Almacenes del Padrón (cuentas/roles/expedientes): PostgreSQL persistente si
 	// GATEWAY_PADRON_DSN está configurado; en memoria (solo desarrollo) si no.
-	repoPadron, altaCuentas, bajaCuentas, almacenRoles, bajaRoles, almacenExp, gestionExp, cierrePadron := almacenesDesdeEnv()
+	repoPadron, altaCuentas, bajaCuentas, almacenRoles, bajaRoles, almacenExp, gestionExp, almacenMensajes, cierrePadron := almacenesDesdeEnv()
 	if cierrePadron != nil {
 		defer cierrePadron()
 	}
@@ -61,6 +62,10 @@ func main() {
 		ConProvisioning(altaCuentas, gestorRoles).
 		ConBaja(bajaCuentas, bajaRoles).
 		ConDominios(dominiosPermitidos())
+	if almacenMensajes != nil {
+		servidor.ConMensajes(almacenMensajes)
+		log.Println("gateway: mensajería del despacho activa")
+	}
 	if pol, ok := politicaGobernanzaDesdeEnv(); ok {
 		servidor.ConGobernanza(pol)
 		log.Printf("gateway: gobernanza multifirma activa (umbral %d)", pol.Umbral())
@@ -111,7 +116,7 @@ func main() {
 // variable, cae a memoria (solo desarrollo) con el génesis siempre sembrado.
 // Si la base está configurada pero no responde, el gateway NO arranca (falla
 // cerrado: degradar en silencio a memoria sería una regresión de seguridad).
-func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuentas, acceso.AlmacenRoles, BajaRoles, AlmacenExpedientes, GestionExpedientes, func()) {
+func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuentas, acceso.AlmacenRoles, BajaRoles, AlmacenExpedientes, GestionExpedientes, AlmacenMensajes, func()) {
 	dsn := strings.TrimSpace(os.Getenv("GATEWAY_PADRON_DSN"))
 	if dsn == "" {
 		p := &padronMemoria{}
@@ -119,7 +124,7 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 		e := &expedientesMemoria{}
 		sembrarGenesis(p, r, e)
 		log.Println("gateway: padrón EN MEMORIA (solo desarrollo): las cuentas se pierden al reiniciar")
-		return p, p, p, r, r, e, e, nil
+		return p, p, p, r, r, e, e, &mensajesMemoria{}, nil
 	}
 
 	pool, err := pgxpool.New(context.Background(), dsn)
@@ -140,7 +145,25 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 	} else {
 		log.Println("gateway: padrón persistente (PostgreSQL); las cuentas provisionadas se conservan")
 	}
-	return p, p, p, r, r, e, e, pool.Close
+
+	// Mensajería del despacho: exige una clave AES-256 propia para el cifrado
+	// en reposo. Sin clave válida, la función queda deshabilitada (explícito).
+	var mensajes AlmacenMensajes
+	if claveHex := strings.TrimSpace(os.Getenv("GATEWAY_CLAVE_MENSAJES")); claveHex != "" {
+		clave, err := hex.DecodeString(claveHex)
+		if err != nil || len(clave) != cifrado.TamanoClave {
+			log.Println("gateway: GATEWAY_CLAVE_MENSAJES inválida (se esperan 64 hex); mensajería deshabilitada")
+		} else if cifrador, err := cifrado.NuevoCifrador(clave); err != nil {
+			log.Printf("gateway: cifrador de mensajes: %v; mensajería deshabilitada", err)
+		} else if m, err := nuevoMensajesPG(pool, cifrador); err != nil {
+			log.Printf("gateway: preparando la mensajería: %v; deshabilitada", err)
+		} else {
+			mensajes = m
+		}
+	} else {
+		log.Println("gateway: GATEWAY_CLAVE_MENSAJES sin configurar; mensajería deshabilitada")
+	}
+	return p, p, p, r, r, e, e, mensajes, pool.Close
 }
 
 // sembrarGenesis siembra el arranque del sistema: el Administrador raíz (ancla

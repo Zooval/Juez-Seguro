@@ -380,11 +380,69 @@ services:
       - caddy-config:/config
     networks:
       - nucleo
+      - observabilidad
     depends_on:
       - gateway
       - persistencia
       - portal
       - consola
+    restart: unless-stopped
+    logging: *registro-acotado
+
+  # --- Observabilidad (monitoreo y métricas de los microservicios) -----------
+  # cAdvisor lee las métricas de CADA contenedor (CPU, memoria, red) desde el
+  # daemon de Docker; Prometheus las almacena; Grafana las grafica. Ninguno
+  # publica puertos al exterior: Grafana se sirve por Caddy en /grafana (TLS y
+  # con su propio login); Prometheus y cAdvisor solo existen en la red interna.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: juez-cadvisor
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - observabilidad
+    restart: unless-stopped
+    logging: *registro-acotado
+
+  prometheus:
+    image: prom/prometheus:v2.53.4
+    container_name: juez-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - observabilidad
+    depends_on:
+      - cadvisor
+    restart: unless-stopped
+    logging: *registro-acotado
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: juez-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?falta GRAFANA_ADMIN_PASSWORD}
+      # Servido detrás de Caddy bajo /grafana (misma origin, TLS del borde).
+      GF_SERVER_ROOT_URL: https://${DOMINIO_PUBLICO:-localhost}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - observabilidad
+    depends_on:
+      - prometheus
     restart: unless-stopped
     logging: *registro-acotado
 
@@ -397,6 +455,8 @@ volumes:
   # certificado a Let's Encrypt en cada arranque (tiene límites de emisión).
   caddy-data:
   caddy-config:
+  prometheus-data:
+  grafana-data:
 
 # Redes separadas: ningún servicio de "almacenamiento" comparte segmento con
 # "nucleo". Los microservicios que se añadan luego se unirán a ambas según
@@ -405,4 +465,8 @@ networks:
   nucleo:
     driver: bridge
   almacenamiento:
+    driver: bridge
+  # Red propia de la observabilidad: Prometheus/cAdvisor/Grafana no comparten
+  # segmento con el núcleo ni con las bases; solo Caddy los alcanza.
+  observabilidad:
     driver: bridge

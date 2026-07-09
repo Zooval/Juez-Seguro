@@ -130,6 +130,43 @@ main {
   flex-wrap: wrap;
   margin-bottom: 0.6rem;
 }
+.enlace {
+  color: var(--azul);
+  font-weight: 600;
+}
+.hilo {
+  max-height: 260px;
+  overflow-y: auto;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  margin-bottom: 0.8rem;
+  background: var(--fondo);
+}
+.msg {
+  max-width: 85%;
+  padding: 0.45rem 0.7rem;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--linea);
+  justify-self: start;
+}
+.msg-propio {
+  justify-self: end;
+  background: var(--azul-claro);
+}
+.msg small {
+  color: var(--gris);
+  font-size: 0.72rem;
+}
+.msg p {
+  margin: 0.15rem 0 0;
+  font-size: 0.92rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .grupo {
   display: grid;
   gap: 0.2rem;

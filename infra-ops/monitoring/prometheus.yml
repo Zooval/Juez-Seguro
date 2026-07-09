@@ -1,0 +1,15 @@
+# Prometheus — recolección de métricas de los microservicios contenerizados.
+# cAdvisor expone CPU/memoria/red/estado de CADA contenedor del host; Prometheus
+# las raspa cada 15s y las retiene 15 días (ver flags en el compose).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "contenedores"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -274,6 +274,35 @@ func (e *expedientesMemoria) Reasignar(id string, nuevoJuez string) error {
 	return nil
 }
 
+// mensajesMemoria implementa AlmacenMensajes para desarrollo y pruebas (sin
+// cifrado: en producción se usa el adaptador PostgreSQL, que cifra en reposo).
+type mensajesMemoria struct {
+	mu    sync.Mutex
+	hilos map[string][]MensajeCausa
+}
+
+func (m *mensajesMemoria) Guardar(msg MensajeCausa) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.hilos == nil {
+		m.hilos = make(map[string][]MensajeCausa)
+	}
+	m.hilos[msg.ExpedienteID] = append(m.hilos[msg.ExpedienteID], msg)
+	return nil
+}
+
+func (m *mensajesMemoria) DeCausa(expedienteID string, limite int) ([]MensajeCausa, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	hilo := m.hilos[expedienteID]
+	if len(hilo) > limite {
+		hilo = hilo[len(hilo)-limite:]
+	}
+	salida := make([]MensajeCausa, len(hilo))
+	copy(salida, hilo)
+	return salida, nil
+}
+
 // MarcarResuelto cierra el ciclo de la causa (pendiente → resuelto) cuando el
 // juez emite su sentencia.
 func (e *expedientesMemoria) MarcarResuelto(id string) error {

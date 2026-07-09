@@ -36,6 +36,15 @@
 		reverse_proxy persistencia:8081
 	}
 
+	# Grafana (observabilidad) bajo /grafana, con su propio login. La CSP
+	# estricta del sitio rompería su UI (usa scripts inline); dentro de esta
+	# ruta se retira y manda la CSP propia de Grafana. Es una consola interna
+	# autenticada, no una superficie pública.
+	handle /grafana* {
+		header -Content-Security-Policy
+		reverse_proxy grafana:3000
+	}
+
 	# Consola institucional por rol (login OIDC). El bundle usa base /app/; se
 	# quita el prefijo para que nginx sirva los assets desde su raíz.
 	handle /app {
