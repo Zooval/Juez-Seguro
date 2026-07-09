@@ -273,3 +273,17 @@ func (e *expedientesMemoria) Reasignar(id string, nuevoJuez string) error {
 	e.exp[id] = exp
 	return nil
 }
+
+// MarcarResuelto cierra el ciclo de la causa (pendiente → resuelto) cuando el
+// juez emite su sentencia.
+func (e *expedientesMemoria) MarcarResuelto(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	exp, ok := e.exp[id]
+	if !ok {
+		return errors.New("gateway: expediente inexistente")
+	}
+	exp.Estado = expedientes.EstadoResuelto
+	e.exp[id] = exp
+	return nil
+}

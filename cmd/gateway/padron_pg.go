@@ -336,3 +336,21 @@ func (x *expedientesPG) Reasignar(id string, nuevoJuez string) error {
 	}
 	return nil
 }
+
+// MarcarResuelto cierra el ciclo de la causa (pendiente → resuelto) cuando el
+// juez emite su sentencia.
+func (x *expedientesPG) MarcarResuelto(id string) error {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	etiqueta, err := x.pool.Exec(ctx,
+		`UPDATE padron.expedientes SET estado = $2 WHERE id = $1`,
+		id, string(expedientes.EstadoResuelto),
+	)
+	if err != nil {
+		return err
+	}
+	if etiqueta.RowsAffected() == 0 {
+		return errors.New("gateway: expediente inexistente")
+	}
+	return nil
+}

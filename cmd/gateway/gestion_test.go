@@ -8,6 +8,7 @@ import (
 
 	"juezseguro/core/internal/acceso"
 	"juezseguro/core/internal/auditoria"
+	"juezseguro/core/internal/contracts"
 	"juezseguro/core/internal/expedientes"
 	"juezseguro/core/internal/identidad"
 	"juezseguro/core/internal/sesion"
@@ -333,6 +334,103 @@ func TestBajaDeRolNoJuezNoTocaExpedientes(t *testing.T) {
 	}
 	if exp, _ := store.Expediente("EXP-X"); exp.JuezAsignado != "juez.azul@tribunal" {
 		t.Fatalf("la baja de un no-juez no debe tocar causas: %+v", exp)
+	}
+}
+
+// publicadorFalso cuenta las publicaciones (para verificar que un fallo
+// denegado NO viaja a la cola).
+type publicadorFalso struct{ publicados int }
+
+func (p *publicadorFalso) Publicar(string, []byte) error {
+	p.publicados++
+	return nil
+}
+
+func sobreDePrueba() contracts.SobreFallo {
+	return contracts.SobreFallo{
+		Nonce:                "0197-prueba",
+		EmitidoEn:            time.Now(),
+		DocumentoCifrado:     []byte(`{"veredicto":"culpable"}`),
+		FirmaGrupo:           []byte("firma"),
+		ClavePublicaTribunal: []byte("clave"),
+	}
+}
+
+func TestEmitirFalloMarcaLaCausaResuelta(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	pub := &publicadorFalso{}
+	srv.ConPublicador(pub, "fallos.entrada")
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-C", Numero: "2026-9", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+	})
+
+	tok := identificar(t, srv, "juez.azul@tribunal")
+	rec := peticion(t, srv, "/fallos", peticionEmitirFallo{Sesion: tok, Fallo: sobreDePrueba(), ExpedienteID: "EXP-C"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("emitir con causa propia debería dar 202, dio %d %s", rec.Code, rec.Body)
+	}
+	if pub.publicados != 1 {
+		t.Fatalf("el fallo debió encolarse una vez, se encoló %d", pub.publicados)
+	}
+	if exp, _ := store.Expediente("EXP-C"); exp.Estado != expedientes.EstadoResuelto {
+		t.Fatalf("la causa debió quedar resuelta: %+v", exp)
+	}
+}
+
+func TestEmitirFalloDeCausaAjenaSeDeniegaSinEncolar(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	pub := &publicadorFalso{}
+	srv.ConPublicador(pub, "fallos.entrada")
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-D", Numero: "2026-10", JuezAsignado: "juez.rojo@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoPendiente,
+	})
+
+	tok := identificar(t, srv, "juez.azul@tribunal") // azul intenta cerrar la causa de rojo
+	rec := peticion(t, srv, "/fallos", peticionEmitirFallo{Sesion: tok, Fallo: sobreDePrueba(), ExpedienteID: "EXP-D"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("emitir sobre causa ajena debería dar 403, dio %d %s", rec.Code, rec.Body)
+	}
+	if pub.publicados != 0 {
+		t.Fatal("un fallo denegado no debe encolarse")
+	}
+	if exp, _ := store.Expediente("EXP-D"); exp.Estado != expedientes.EstadoPendiente {
+		t.Fatalf("la causa ajena no debe cambiar de estado: %+v", exp)
+	}
+}
+
+func TestEmitirFalloDeCausaYaResueltaDa409(t *testing.T) {
+	srv, _, store := gatewayGestion(t, sorteoFijo{})
+	pub := &publicadorFalso{}
+	srv.ConPublicador(pub, "fallos.entrada")
+	store.registrarExpediente(expedientes.Expediente{
+		ID: "EXP-E", Numero: "2026-11", JuezAsignado: "juez.azul@tribunal",
+		NivelRequerido: expedientes.NivelReservado, Estado: expedientes.EstadoResuelto,
+	})
+
+	tok := identificar(t, srv, "juez.azul@tribunal")
+	rec := peticion(t, srv, "/fallos", peticionEmitirFallo{Sesion: tok, Fallo: sobreDePrueba(), ExpedienteID: "EXP-E"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("emitir sobre causa resuelta debería dar 409, dio %d %s", rec.Code, rec.Body)
+	}
+	if pub.publicados != 0 {
+		t.Fatal("un fallo sobre causa resuelta no debe encolarse")
+	}
+}
+
+func TestEmitirFalloSinExpedienteSigueFuncionando(t *testing.T) {
+	// Compatibilidad: el cliente de escritorio no envía expediente_id.
+	srv, _, _ := gatewayGestion(t, sorteoFijo{})
+	pub := &publicadorFalso{}
+	srv.ConPublicador(pub, "fallos.entrada")
+	tok := identificar(t, srv, "juez.azul@tribunal")
+	rec := peticion(t, srv, "/fallos", peticionEmitirFallo{Sesion: tok, Fallo: sobreDePrueba()})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("emitir sin expediente_id debería dar 202, dio %d %s", rec.Code, rec.Body)
+	}
+	if pub.publicados != 1 {
+		t.Fatal("el fallo debió encolarse")
 	}
 }
 

@@ -15,8 +15,11 @@ interface RespExpediente {
 
 export function consolaSecretaria(app: HTMLElement): void {
   // --- Identificación de la causa (formato del número único de proceso:
-  //     código de unidad-año-secuencial, como en e-SATJE) ---
-  const numero = campo("Número único de causa", { placeholder: "17282-2026-00123" });
+  //     código de unidad-año-secuencial, como en e-SATJE). Se propone uno
+  //     generado automáticamente; el campo queda editable por si la causa ya
+  //     tiene número asignado en otro sistema. ---
+  const numero = campo("Número único de causa (generado automáticamente)", { placeholder: "17282-2026-00123" });
+  numero.input.value = generarNumeroCausa();
   const delito = campo("Delito / infracción (tipo penal)", { placeholder: "Robo — Art. 189 COIP" });
 
   // --- Partes procesales (modelo COIP) ---
@@ -52,7 +55,7 @@ export function consolaSecretaria(app: HTMLElement): void {
     el("p", {
       className: "ayuda",
       textContent:
-        "Al ingresar la causa, el sistema sortea criptográficamente al juez ponente entre los habilitados para su nivel de reserva. El secretario no elige al juez ni conoce su identidad (jueces sin rostro).",
+        "Al ingresar la causa, el sistema asigna al juez ponente mediante un sorteo imparcial entre los jueces habilitados para su nivel de reserva. La secretaría no elige al juez ni conoce su identidad.",
     }),
     numero.fila,
     delito.fila,
@@ -65,7 +68,7 @@ export function consolaSecretaria(app: HTMLElement): void {
     el("p", {
       className: "nota",
       textContent:
-        "El nivel de reserva controla el acceso (SEC-06): define qué jueces entran al sorteo y quién puede ver el expediente. Un juez habilitado a «Secreto» conoce cualquier causa; uno de «Público», solo las públicas.",
+        "El nivel de reserva define qué jueces participan en el sorteo y quién puede consultar el expediente. Un juez habilitado para causas secretas conoce cualquier causa; uno habilitado solo para causas públicas, únicamente las públicas.",
     }),
     boton,
   ]);
@@ -93,8 +96,9 @@ export function consolaSecretaria(app: HTMLElement): void {
       const r = await postAutenticado<RespExpediente>("/expedientes", ficha);
       aviso(seccion, `Causa ${r.numero} ingresada y asignada por sorteo.`, "ok");
       mostrarActa(acta, r, ficha, nivel.input.selectedOptions[0]?.textContent ?? "");
-      for (const c of [numero, delito, procesado, victima, fiscalia, defensor]) c.input.value = "";
+      for (const c of [delito, procesado, victima, fiscalia, defensor]) c.input.value = "";
       for (const a of [acusacion, hechos, pruebas]) a.input.value = "";
+      numero.input.value = generarNumeroCausa(); // propone el número de la siguiente causa
     } catch (e) {
       const err = e as ErrorAPI;
       if (err.estado === 409) aviso(seccion, "No hay jueces habilitados para ese nivel, o la causa ya existe.", "error");
@@ -138,10 +142,23 @@ function mostrarActa(
       el("p", {
         className: "nota",
         textContent:
-          "Juez ponente: asignado por sorteo criptográfico. Su identidad no se muestra a secretaría (jueces sin rostro); la causa aparecerá en la bandeja del juez sorteado.",
+          "Juez ponente: asignado por sorteo. Por protección del juzgador, su identidad no se muestra a secretaría; la causa aparecerá en el despacho del juez designado.",
       }),
     ]),
   );
+}
+
+// generarNumeroCausa propone un número único de proceso con el formato del
+// sistema judicial (código de unidad-año-secuencial). El secuencial se toma de
+// una fuente aleatoria del navegador; si colisionara con una causa existente,
+// el sistema rechaza el duplicado y basta con volver a intentar.
+function generarNumeroCausa(): string {
+  const unidad = "17282";
+  const anio = new Date().getFullYear();
+  const aleatorio = new Uint32Array(1);
+  crypto.getRandomValues(aleatorio);
+  const secuencial = String(aleatorio[0] % 100000).padStart(5, "0");
+  return `${unidad}-${anio}-${secuencial}`;
 }
 
 function dato(etiqueta: string, valor: string): HTMLElement {

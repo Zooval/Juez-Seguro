@@ -40,6 +40,9 @@ type GestionExpedientes interface {
 	QuitarJuez(sujeto string)
 	// Reasignar cambia el juez asignado de una causa (re-sorteo tras una baja).
 	Reasignar(id string, nuevoJuez string) error
+	// MarcarResuelto cierra el ciclo de la causa cuando el juez emite su
+	// sentencia (pendiente → resuelto).
+	MarcarResuelto(id string) error
 }
 
 // AltaCuentas da de alta una identidad en el Padrón (provisioning por el
@@ -347,6 +350,11 @@ func conDepuracion(siguiente http.Handler) http.Handler {
 type peticionEmitirFallo struct {
 	Sesion tokenSesion          `json:"sesion"`
 	Fallo  contracts.SobreFallo `json:"fallo"`
+	// ExpedienteID (opcional) cierra el ciclo de la causa: si viene, el gateway
+	// verifica que la causa esté asignada al emisor y pendiente, y la marca
+	// resuelta tras encolar el fallo. Viaja FUERA del sobre: el backend nunca
+	// inspecciona el documento para deducirla.
+	ExpedienteID string `json:"expediente_id"`
 }
 
 // emitirFallo autoriza la emisión (sesión válida + rol juez) y encola el fallo
@@ -384,6 +392,29 @@ func (s *Servidor) emitirFallo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Cierre del ciclo de la causa: si el emisor refiere un expediente, debe
+	// existir, estar asignado a ÉL y seguir pendiente. Se valida ANTES de
+	// encolar para que un fallo sobre una causa ajena o ya resuelta no viaje.
+	if pet.ExpedienteID != "" {
+		if s.expedientes == nil || s.gestionExp == nil {
+			responderError(w, http.StatusServiceUnavailable, "expedientes no disponibles")
+			return
+		}
+		exp, existe := s.expedientes.Expediente(pet.ExpedienteID)
+		if !existe {
+			responderError(w, http.StatusNotFound, "la causa referida no existe")
+			return
+		}
+		if exp.JuezAsignado != pet.Sesion.Sujeto {
+			responderError(w, http.StatusForbidden, "la causa no está asignada al emisor")
+			return
+		}
+		if exp.Estado != expedientes.EstadoPendiente {
+			responderError(w, http.StatusConflict, "la causa ya fue resuelta")
+			return
+		}
+	}
+
 	datos, err := pet.Fallo.Serializar()
 	if err != nil {
 		responderError(w, http.StatusInternalServerError, "no se pudo serializar el fallo")
@@ -392,6 +423,23 @@ func (s *Servidor) emitirFallo(w http.ResponseWriter, r *http.Request) {
 	if err := s.publicador.Publicar(s.asuntoEntrada, datos); err != nil {
 		responderError(w, http.StatusBadGateway, "no se pudo encolar el fallo")
 		return
+	}
+	// Con el fallo ya encolado, la causa se marca resuelta (pendiente→resuelto)
+	// y queda la traza. Un error aquí se responde explícito: el fallo viaja
+	// igual (el ledger es la fuente de verdad), pero el operador debe saberlo.
+	if pet.ExpedienteID != "" {
+		if err := s.gestionExp.MarcarResuelto(pet.ExpedienteID); err != nil {
+			responderError(w, http.StatusInternalServerError, "el fallo quedó encolado pero la causa no pudo marcarse resuelta")
+			return
+		}
+		if s.auditoria != nil {
+			s.auditoria.Registrar(auditoria.Evento{
+				Marca:            time.Now(),
+				Tipo:             "expediente_resuelto",
+				Sujeto:           pet.Sesion.Sujeto,
+				EstadoValidacion: pet.ExpedienteID,
+			})
+		}
 	}
 	// Traza de auditoría consultable (SEC-20): la emisión queda registrada con su
 	// estado para que el auditor pueda filtrarla luego.

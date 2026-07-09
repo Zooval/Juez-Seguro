@@ -18,6 +18,12 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
+		# Defensa en profundidad contra XSS: aunque un texto no confiable llegara
+		# al DOM, el navegador solo ejecuta scripts servidos por esta misma
+		# origin (los bundles de Vite son archivos externos, sin inline).
+		# 'unsafe-inline' se concede SOLO a estilos; scripts inline y de otros
+		# orígenes quedan bloqueados, que es lo que importa.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		# Caddy no delata su versión.
 		-Server
 	}

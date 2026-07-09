@@ -57,7 +57,7 @@ function mostrarLogin(app: HTMLElement, motivo?: string): void {
     el("h1", { textContent: "Acceso a la plataforma judicial" }),
     el("p", {
       className: "ayuda",
-      textContent: "Inicia sesión con tu cuenta institucional (@epn.edu.ec). El sistema te llevará a la consola de tu rol.",
+      textContent: "Inicia sesión con tu cuenta institucional. El sistema te llevará a la consola correspondiente a tu función.",
     }),
     ...(motivo ? [el("p", { className: "aviso aviso-error", textContent: motivo })] : []),
     boton,

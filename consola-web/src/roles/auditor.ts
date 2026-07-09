@@ -23,7 +23,7 @@ export function consolaAuditor(app: HTMLElement): void {
   const seccion = tarjeta("Consulta de auditoría", [
     el("p", {
       className: "ayuda",
-      textContent: "Los eventos muestran una referencia pseudónima; la identidad real solo se revela con el quórum de auditores (k-de-n).",
+      textContent: "Los eventos muestran una referencia protegida en lugar del nombre; la identidad real solo puede revelarse con la aprobación conjunta del cuerpo de auditores.",
     }),
     tipo.fila,
     el("div", { className: "fila-doble" }, [desde.fila, hasta.fila]),
