@@ -7,76 +7,98 @@
   "panels": [
     {
       "id": 1,
-      "title": "Contenedores en ejecución",
+      "title": "Peticiones totales (gateway)",
       "type": "stat",
       "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
       "targets": [
-        { "expr": "count(container_last_seen{name=~\"juez-.+\"})", "legendFormat": "contenedores" }
+        { "expr": "sum(gateway_peticiones_total)", "legendFormat": "peticiones" }
       ]
     },
     {
       "id": 2,
-      "title": "Memoria total del stack",
+      "title": "Peticiones en curso",
       "type": "stat",
       "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
-      "fieldConfig": { "defaults": { "unit": "bytes" } },
       "targets": [
-        { "expr": "sum(container_memory_usage_bytes{name=~\"juez-.+\"})", "legendFormat": "memoria" }
+        { "expr": "sum(gateway_peticiones_en_curso)", "legendFormat": "en curso" }
       ]
     },
     {
       "id": 3,
-      "title": "CPU por microservicio",
-      "type": "timeseries",
-      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
-      "fieldConfig": { "defaults": { "unit": "percentunit" } },
+      "title": "Tasa de errores (4xx / 5xx)",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
-        {
-          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"juez-.+\"}[2m]))",
-          "legendFormat": "{{name}}"
-        }
+        { "expr": "sum(rate(gateway_peticiones_total{codigo=~\"4..|5..\"}[5m]))", "legendFormat": "errores/s" }
       ]
     },
     {
       "id": 4,
-      "title": "Memoria por microservicio",
-      "type": "timeseries",
-      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
-      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "title": "Servicios monitoreados (up)",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
       "targets": [
-        {
-          "expr": "container_memory_usage_bytes{name=~\"juez-.+\"}",
-          "legendFormat": "{{name}}"
-        }
+        { "expr": "count(up == 1)", "legendFormat": "targets up" }
       ]
     },
     {
       "id": 5,
-      "title": "Red — tráfico recibido por servicio",
+      "title": "Peticiones por segundo, por endpoint",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
-      "fieldConfig": { "defaults": { "unit": "Bps" } },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
         {
-          "expr": "sum by (name) (rate(container_network_receive_bytes_total{name=~\"juez-.+\"}[2m]))",
-          "legendFormat": "{{name}}"
+          "expr": "sum by (ruta) (rate(gateway_peticiones_total[5m]))",
+          "legendFormat": "{{ruta}}"
         }
       ]
     },
     {
       "id": 6,
-      "title": "Red — tráfico enviado por servicio",
+      "title": "Peticiones por código de estado",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
-      "fieldConfig": { "defaults": { "unit": "Bps" } },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
       "targets": [
         {
-          "expr": "sum by (name) (rate(container_network_transmit_bytes_total{name=~\"juez-.+\"}[2m]))",
-          "legendFormat": "{{name}}"
+          "expr": "sum by (codigo) (rate(gateway_peticiones_total[5m]))",
+          "legendFormat": "HTTP {{codigo}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Latencia p95 por endpoint",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 14 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, ruta) (rate(gateway_duracion_segundos_bucket[5m])))",
+          "legendFormat": "p95 {{ruta}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Memoria del host (cAdvisor)",
+      "type": "timeseries",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 14 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "expr": "container_memory_usage_bytes{id=\"/\"}",
+          "legendFormat": "memoria usada (host)"
+        },
+        {
+          "expr": "machine_memory_bytes",
+          "legendFormat": "memoria total (host)"
         }
       ]
     }
   ],
   "schemaVersion": 39,
-  "version": 1
+  "version": 2
 }
