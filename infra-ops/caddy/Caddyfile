@@ -40,12 +40,14 @@
 	# estricta del sitio rompería su UI (usa scripts inline); dentro de esta
 	# ruta se retira y manda la CSP propia de Grafana. Es una consola interna
 	# autenticada, no una superficie pública.
-	# Se QUITA el prefijo antes de reenviar (handle_path): Grafana recibe las
-	# rutas en su raíz y genera los enlaces con /grafana gracias a su root_url.
+	# El prefijo se pasa INTACTO (handle, no handle_path): con
+	# serve_from_sub_path=true Grafana espera recibir /grafana/... tal cual;
+	# si el proxy lo recorta, Grafana redirige a la ruta con prefijo y se
+	# produce un bucle infinito (aprendido a las malas).
 	handle /grafana {
 		redir /grafana/ 308
 	}
-	handle_path /grafana/* {
+	handle /grafana/* {
 		header -Content-Security-Policy
 		reverse_proxy grafana:3000
 	}
