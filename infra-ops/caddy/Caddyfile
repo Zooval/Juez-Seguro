@@ -12,21 +12,26 @@
 {$DOMINIO_PUBLICO:localhost} {
 	encode gzip
 
+	# Cabeceras de seguridad comunes a TODAS las superficies.
 	header {
 		# HTTPS siempre (el navegador recordará usar TLS un año).
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
-		# Defensa en profundidad contra XSS: aunque un texto no confiable llegara
-		# al DOM, el navegador solo ejecuta scripts servidos por esta misma
-		# origin (los bundles de Vite son archivos externos, sin inline).
-		# 'unsafe-inline' se concede SOLO a estilos; scripts inline y de otros
-		# orígenes quedan bloqueados, que es lo que importa.
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		# Caddy no delata su versión.
 		-Server
 	}
+
+	# CSP estricta para las superficies JUDICIALES (todo MENOS /grafana). Se
+	# aplica con matcher de exclusión, no en el bloque global: si estuviera en
+	# el bloque global le ganaría a la CSP propia de /grafana (dos operaciones
+	# 'set' sobre la misma ruta → gana la global) y rompería su UI. Grafana
+	# recibe su propia CSP en su handle. Defensa en profundidad contra XSS:
+	# el navegador solo ejecuta scripts de esta misma origin (bundles de Vite,
+	# sin inline); 'unsafe-inline' se concede SOLO a estilos.
+	@judicial not path /grafana /grafana/*
+	header @judicial Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 	handle_path /api/* {
 		reverse_proxy gateway:8080
@@ -48,11 +53,10 @@
 		redir /grafana/ 308
 	}
 	handle /grafana/* {
-		# SOBRESCRIBIR (no borrar) la CSP global: el borrado diferido de Caddy
-		# pierde contra el set global y la política estricta bloqueaba los
-		# scripts inline con los que arranca la app de Grafana. Esta política
-		# sigue siendo same-origin (nada externo), solo permite inline/eval
-		# dentro de la consola autenticada de observabilidad.
+		# CSP propia de Grafana: su app arranca con scripts inline, así que la
+		# global estricta (excluida arriba por matcher) no aplica aquí. Sigue
+		# siendo same-origin (nada externo); solo se permite inline/eval dentro
+		# de esta consola interna autenticada de observabilidad.
 		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'"
 		reverse_proxy grafana:3000
 	}
