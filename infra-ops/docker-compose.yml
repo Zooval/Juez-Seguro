@@ -431,8 +431,11 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?falta GRAFANA_ADMIN_PASSWORD}
       # Servido detrás de Caddy bajo /grafana (misma origin, TLS del borde).
+      # Caddy QUITA el prefijo antes de reenviar (handle_path), así que Grafana
+      # recibe las rutas en su raíz; root_url hace que los enlaces y redirects
+      # que genera sí lleven /grafana.
       GF_SERVER_ROOT_URL: https://${DOMINIO_PUBLICO:-localhost}/grafana/
-      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
