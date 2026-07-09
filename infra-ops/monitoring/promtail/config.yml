@@ -1,0 +1,31 @@
+# Promtail — recoge los logs de los contenedores del proyecto y los envía a Loki.
+# Descubre los contenedores por el socket de Docker (no necesita privilegios ni
+# acceso a cgroups, a diferencia de cAdvisor) y solo conserva los del stack
+# (juez-*), etiquetándolos por nombre de contenedor y flujo (stdout/stderr).
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: contenedores
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+    relabel_configs:
+      # Solo los contenedores del proyecto.
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(juez-.*)"
+        action: keep
+      # Etiqueta "contenedor" = nombre sin la barra inicial.
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: contenedor
+      # Etiqueta "flujo" = stdout / stderr.
+      - source_labels: ["__meta_docker_container_log_stream"]
+        target_label: flujo
