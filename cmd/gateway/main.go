@@ -87,7 +87,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + puerto,
-		Handler:           servidor.Rutas(),
+		Handler:           conMetricas(servidor.Rutas()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -95,6 +95,16 @@ func main() {
 		log.Printf("gateway escuchando en :%s", puerto)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("gateway: servidor HTTP: %v", err)
+		}
+	}()
+
+	// Servidor de métricas en un puerto aparte (solo red interna; Caddy no lo
+	// enruta). Prometheus lo raspa en gateway:2112/metrics.
+	metricas := servidorMetricas(":2112")
+	go func() {
+		log.Println("gateway: métricas Prometheus en :2112/metrics")
+		if err := metricas.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("gateway: servidor de métricas: %v", err)
 		}
 	}()
 
@@ -107,6 +117,9 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctxApagado); err != nil {
 		log.Printf("gateway: error al apagar: %v", err)
+	}
+	if err := metricas.Shutdown(ctxApagado); err != nil {
+		log.Printf("gateway: error al apagar métricas: %v", err)
 	}
 }
 

@@ -6,6 +6,15 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
+  # Métricas de APLICACIÓN del gateway (peticiones, latencia, códigos): la
+  # observabilidad de microservicios principal. Puerto interno 2112.
+  - job_name: "gateway"
+    static_configs:
+      - targets: ["gateway:2112"]
+
+  # Métricas de contenedor/host (cAdvisor). En este host (cgroup v2) cAdvisor
+  # reporta recursos del host; las métricas por microservicio vienen del job
+  # "gateway" de arriba.
   - job_name: "contenedores"
     static_configs:
       - targets: ["cadvisor:8080"]

@@ -229,6 +229,10 @@ services:
     networks:
       - nucleo
       - almacenamiento
+      # También en la red de observabilidad para que Prometheus raspe sus
+      # métricas de aplicación en :2112 (ese puerto NO se publica ni lo enruta
+      # Caddy: solo es accesible desde la red interna).
+      - observabilidad
     depends_on:
       nats:
         condition: service_healthy
@@ -397,14 +401,6 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     container_name: juez-cadvisor
-    # privileged + /dev/kmsg: en hosts con cgroup v2 (Ubuntu 22.04+) cAdvisor
-    # necesita estos accesos para MAPEAR cada cgroup a su contenedor Docker y
-    # exponer la etiqueta name="juez-…"; sin ellos solo reporta los cgroups del
-    # sistema (id="/…") y los paneles quedan "No data". Está en la red interna
-    # de observabilidad, sin puertos publicados.
-    privileged: true
-    devices:
-      - /dev/kmsg
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
