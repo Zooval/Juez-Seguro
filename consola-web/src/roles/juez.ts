@@ -116,21 +116,21 @@ async function verDetalle(destino: HTMLElement, id: string): Promise<void> {
 // panelEmision arma el compositor de la sentencia + la carga de la clave del
 // tribunal y el botón de firma. Todo el texto se inserta con textContent (sin XSS).
 function panelEmision(d: DetalleExpediente): HTMLElement {
-  // --- Clave del tribunal (en memoria) ---
-  const semilla = campo("Semilla ed25519 del tribunal (64 hex)", {
+  // --- Clave de firma (solo en memoria de esta ventana) ---
+  const semilla = campo("Clave privada de firma", {
     type: "password",
     autocomplete: "off",
-    placeholder: "coincide con TRIBUNAL_CLAVE_PUBLICA del gateway",
+    placeholder: "Pégala desde tu gestor de contraseñas",
   });
   const estadoClave = el("p", { className: "vacio" });
   const cargar = el("button", { className: "btn-plano", type: "button", textContent: "Cargar clave" });
-  const generar = el("button", { className: "btn-plano", type: "button", textContent: "Generar clave demo" });
+  const generar = el("button", { className: "btn-plano", type: "button", textContent: "Generar clave nueva" });
 
   const pintarClave = (): void => {
     const c = claveActual();
     estadoClave.textContent = c
-      ? `Clave cargada · pública ${c.publicaHex}`
-      : "Sin clave cargada: la firma no es posible.";
+      ? `Clave de firma lista · identificador ${c.publicaHex.slice(0, 12)}…`
+      : "Aún no has cargado tu clave de firma.";
   };
   pintarClave();
 
@@ -139,27 +139,28 @@ function panelEmision(d: DetalleExpediente): HTMLElement {
       await cargarClaveDesdeHex(semilla.input.value);
       semilla.input.value = "";
       pintarClave();
-      aviso(panel, "Clave del tribunal cargada en memoria de la sesión.", "ok");
+      aviso(panel, "Clave de firma cargada correctamente.", "ok");
     } catch (e) {
-      aviso(panel, `Clave inválida: ${(e as Error).message}.`, "error");
+      aviso(panel, `No se pudo cargar la clave: ${(e as Error).message}.`, "error");
     }
   });
   generar.addEventListener("click", async () => {
     const { seedHex } = await generarClaveDemo();
     pintarClave();
     const c = claveActual();
-    aviso(
-      panel,
-      `Clave demo generada. GUÁRDALA: semilla ${seedHex}. Fija en el gateway TRIBUNAL_CLAVE_PUBLICA (hex) = ${c?.publicaHex}.`,
-      "ok",
-    );
+    // La clave nueva se muestra de forma PERSISTENTE (no en un aviso efímero):
+    // el operador debe poder copiarla con calma. Solo se usa al preparar el
+    // sistema por primera vez.
+    estadoClave.textContent =
+      `Clave nueva generada. Guarda la clave privada en tu gestor de contraseñas: ${seedHex} · ` +
+      `Entrega el identificador público al administrador del sistema para su registro: ${c?.publicaHex}`;
   });
 
   const bloqueClave = tarjeta("Clave de firma", [
     el("p", {
       className: "nota",
       textContent:
-        "La clave vive solo en esta pestaña; se pierde al recargar. Firma de una sola clave (no de umbral): su parte pública debe ser la TRIBUNAL_CLAVE_PUBLICA configurada en el gateway.",
+        "Por seguridad, la clave permanece únicamente en esta ventana y se descarta al cerrarla o recargarla; por eso se solicita en cada sesión. «Generar clave nueva» solo se usa al preparar el sistema por primera vez.",
     }),
     semilla.fila,
     el("div", { className: "acciones" }, [cargar, generar]),
@@ -171,7 +172,10 @@ function panelEmision(d: DetalleExpediente): HTMLElement {
     { valor: "culpable", texto: "Culpable (condena)" },
     { valor: "absuelto", texto: "Absuelto" },
   ]);
-  const considerandos = areaTexto("Considerandos", { rows: 5, placeholder: "Fundamentación de la resolución (se sanea antes de firmar)." });
+  const considerandos = areaTexto("Considerandos", {
+    rows: 5,
+    placeholder: "Fundamentación de la resolución. Los datos personales o técnicos se depuran automáticamente antes de la firma.",
+  });
   const normas = campo("Normas aplicadas (separadas por coma)", { placeholder: "Art. 000 COIP, …" });
 
   const tipoPena = selector("Tipo de pena", [
@@ -285,7 +289,7 @@ async function emitirSentencia(d: DetalleExpediente, panel: HTMLElement, boton: 
   // FALLAR CERRADO (SEC-27): si tras sanear aún hay metadatos residuales, no se firma.
   const residuo = auditar(textosSaneados.join("\n"));
   if (residuo.length > 0) {
-    aviso(panel, `No se firma: quedan metadatos (${residuo.join(", ")}). Revisa el texto.`, "error");
+    aviso(panel, `No se puede firmar: el texto aún contiene datos identificatorios (${residuo.join(", ")}). Revísalo antes de continuar.`, "error");
     return;
   }
 
@@ -293,12 +297,17 @@ async function emitirSentencia(d: DetalleExpediente, panel: HTMLElement, boton: 
   boton.textContent = "Firmando…";
   try {
     const sobre = await firmarSentencia(sentencia, clave);
-    await postAutenticado("/fallos", { fallo: sobre });
-    aviso(panel, `Sentencia firmada y encolada (nonce ${sobre.nonce}).`, "ok");
-    boton.textContent = "Emitida";
+    // expediente_id viaja junto al sobre para que la causa quede RESUELTA en el
+    // sistema al emitir (cierre del ciclo expediente↔sentencia).
+    await postAutenticado("/fallos", { fallo: sobre, expediente_id: d.id });
+    aviso(panel, `Sentencia firmada y remitida para su registro (referencia ${sobre.nonce}). La causa queda resuelta.`, "ok");
+    boton.textContent = "Sentencia emitida";
   } catch (e) {
     const err = e as ErrorAPI;
-    aviso(panel, err.estado === 403 ? "Tu rol no puede emitir fallos." : `No se pudo emitir: ${err.message}.`, "error");
+    let mensaje = `No se pudo emitir: ${err.message}.`;
+    if (err.estado === 403) mensaje = "No estás autorizado para emitir sentencias en esta causa.";
+    if (err.estado === 409) mensaje = "Esta causa ya tiene una sentencia emitida.";
+    aviso(panel, mensaje, "error");
     boton.disabled = false;
     boton.textContent = "Firmar y emitir sentencia";
   }

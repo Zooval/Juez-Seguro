@@ -40,7 +40,7 @@ export function consolaAdmin(app: HTMLElement): void {
     el("p", {
       className: "ayuda",
       textContent:
-        "Aquí se AUTORIZA: se inscribe la cuenta en el Padrón judicial con su rol. La cuenta debe existir además en el directorio institucional (Entra ID), que es quien AUTENTICA: sin ambas mitades el acceso se deniega. El alta y el cambio de rol quedan auditados.",
+        "Aquí se inscribe la cuenta en el padrón judicial y se le asigna su función. La cuenta debe existir además en el directorio institucional, que es donde la persona inicia sesión: sin ambas inscripciones el acceso se deniega. Toda alta y cambio de función queda registrado.",
     }),
     alta.fila,
     rol.fila,
@@ -48,7 +48,7 @@ export function consolaAdmin(app: HTMLElement): void {
     el("p", {
       className: "nota",
       textContent:
-        "La habilitación del juez define hasta qué nivel de reserva puede conocer (SEC-06) y en qué sorteos participa. Los cuatro roles son fijos por diseño (separación de funciones); ninguna cuenta acumula dos roles.",
+        "La habilitación del juez define hasta qué nivel de reserva puede conocer y en qué sorteos participa. Las cuatro funciones son fijas y ninguna cuenta puede acumular dos: cada quien hace solo lo que le corresponde.",
     }),
     botonAlta,
   ]);
@@ -90,7 +90,7 @@ export function consolaAdmin(app: HTMLElement): void {
     el("p", {
       className: "nota",
       textContent:
-        "Recuerda también deshabilitar o borrar la cuenta en el directorio institucional (Entra ID): aquí se retira la autorización; el directorio retira la autenticación. No puedes darte de baja a ti mismo.",
+        "Recuerda también deshabilitar la cuenta en el directorio institucional: aquí se retiran sus funciones dentro del sistema; el directorio retira el inicio de sesión. No puedes darte de baja a ti mismo.",
     }),
     botonBaja,
   ]);
@@ -116,13 +116,13 @@ export function consolaAdmin(app: HTMLElement): void {
     }
   });
 
-  const gobernanza = tarjeta("Cambios críticos (multifirma)", [
+  const gobernanza = tarjeta("Cambios críticos del sistema", [
     el("p", {
       className: "ayuda",
       textContent:
-        "Desactivar el anonimato, el cifrado o la inmutabilidad de la auditoría requiere la aprobación de varios responsables (m-de-n). Ninguna persona, ni siquiera un administrador, puede hacerlo en solitario.",
+        "Desactivar la reserva de identidad, el cifrado o la inalterabilidad del registro requiere la aprobación conjunta de varios responsables. Ninguna persona, ni siquiera un administrador, puede hacerlo en solitario.",
     }),
-    el("p", { className: "nota", textContent: "La ceremonia de aprobación se realiza fuera de línea; esta consola solo la registra." }),
+    el("p", { className: "nota", textContent: "El procedimiento de aprobación se realiza de forma presencial entre los responsables; esta consola solo deja constancia." }),
   ]);
 
   app.append(seccion, seccionBaja, gobernanza);
