@@ -48,7 +48,12 @@
 		redir /grafana/ 308
 	}
 	handle /grafana/* {
-		header -Content-Security-Policy
+		# SOBRESCRIBIR (no borrar) la CSP global: el borrado diferido de Caddy
+		# pierde contra el set global y la política estricta bloqueaba los
+		# scripts inline con los que arranca la app de Grafana. Esta política
+		# sigue siendo same-origin (nada externo), solo permite inline/eval
+		# dentro de la consola autenticada de observabilidad.
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'"
 		reverse_proxy grafana:3000
 	}
 
