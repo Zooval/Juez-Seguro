@@ -267,6 +267,37 @@ func (x *expedientesPG) DeJuez(sujeto string) []expedientes.Expediente {
 	return lista
 }
 
+// Recientes lista las últimas causas ingresadas (más nuevas primero).
+func (x *expedientesPG) Recientes(limite int) []expedientes.Expediente {
+	ctx, cancel := contextoPadron()
+	defer cancel()
+	if limite <= 0 {
+		limite = 50
+	}
+	filas, err := x.pool.Query(ctx,
+		`SELECT `+columnasExpediente+` FROM padron.expedientes
+		 ORDER BY creado_en DESC LIMIT $1`, limite)
+	if err != nil {
+		log.Printf("gateway: listando causas recientes: %v", err)
+		return nil
+	}
+	defer filas.Close()
+	var lista []expedientes.Expediente
+	for filas.Next() {
+		e, err := escanearExpediente(filas)
+		if err != nil {
+			log.Printf("gateway: leyendo causa reciente: %v", err)
+			return nil
+		}
+		lista = append(lista, e)
+	}
+	if err := filas.Err(); err != nil {
+		log.Printf("gateway: recorriendo causas recientes: %v", err)
+		return nil
+	}
+	return lista
+}
+
 // JuecesElegibles devuelve los jueces habilitados para el nivel (candidatos del
 // sorteo), en orden estable.
 func (x *expedientesPG) JuecesElegibles(nivel expedientes.NivelAutorizacion) []string {

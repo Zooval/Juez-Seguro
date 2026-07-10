@@ -14,6 +14,13 @@ interface RespExpediente {
   estado: string;
 }
 
+interface RespCausa {
+  id: string;
+  numero: string;
+  procesado: string;
+  estado: string;
+}
+
 export function consolaSecretaria(app: HTMLElement): void {
   // --- Identificación de la causa (formato del número único de proceso:
   //     código de unidad-año-secuencial, como en e-SATJE). Se propone uno
@@ -100,7 +107,6 @@ export function consolaSecretaria(app: HTMLElement): void {
       for (const c of [delito, procesado, victima, fiscalia, defensor]) c.input.value = "";
       for (const a of [acusacion, hechos, pruebas]) a.input.value = "";
       numero.input.value = generarNumeroCausa(); // propone el número de la siguiente causa
-      idHilo.input.value = r.id; // deja listo el hilo de la causa recién creada
     } catch (e) {
       const err = e as ErrorAPI;
       if (err.estado === 409) aviso(seccion, "No hay jueces habilitados para ese nivel, o la causa ya existe.", "error");
@@ -111,30 +117,60 @@ export function consolaSecretaria(app: HTMLElement): void {
     }
   });
 
-  // --- Mensajería del despacho: hilo por causa, sin conocer al juez ---
-  const idHilo = campo("Identificador del expediente", { placeholder: "EXP-… (aparece en el acta al ingresar la causa)" });
-  const abrirHilo = el("button", { className: "btn-plano", type: "button", textContent: "Abrir hilo" });
+  // --- Causas y mensajería: la lista de causas ingresadas, cada una con su
+  //     hilo de despacho. Conecta el chat al negocio: la secretaría ya no
+  //     memoriza identificadores, ve sus causas y abre el hilo de cualquiera. ---
+  const listaCausas = el("div", { className: "lista" }, [el("p", { className: "cargando", textContent: "Cargando causas…" })]);
   const contenedorHilo = el("div", { className: "detalle" });
-  const mensajeria = tarjeta("Mensajería del despacho", [
+  const mensajeria = tarjeta("Causas y mensajería del despacho", [
     el("p", {
       className: "ayuda",
-      textContent: "Comunica novedades procesales al despacho de una causa. El mensaje llega al juez ponente sin revelar su identidad.",
+      textContent: "Estas son las causas ingresadas. Abre el hilo de cualquiera para comunicar novedades procesales a su despacho; el mensaje llega al juez ponente sin revelar su identidad.",
     }),
-    idHilo.fila,
-    abrirHilo,
+    listaCausas,
     contenedorHilo,
   ]);
-  abrirHilo.addEventListener("click", () => {
-    const id = idHilo.input.value.trim();
-    if (!id) {
-      aviso(mensajeria, "Ingresa el identificador del expediente (EXP-…).", "error");
-      return;
-    }
-    limpiar(contenedorHilo);
-    contenedorHilo.append(hiloMensajeria(id, "Secretaría"));
-  });
 
+  const refrescarCausas = async (): Promise<void> => {
+    try {
+      const causas = await postAutenticado<RespCausa[]>("/expedientes/recientes", {});
+      limpiar(listaCausas);
+      if (!causas || causas.length === 0) {
+        listaCausas.append(el("p", { className: "vacio", textContent: "Aún no has ingresado causas." }));
+        return;
+      }
+      for (const c of causas) {
+        const abrir = el("button", { className: "btn-plano", type: "button", textContent: "Mensajes" });
+        abrir.addEventListener("click", () => {
+          limpiar(contenedorHilo);
+          contenedorHilo.append(
+            el("h3", { className: "titulo-hilo", textContent: `Despacho · Causa ${c.numero}` }),
+            hiloMensajeria(c.id, "Secretaría"),
+          );
+          contenedorHilo.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+        listaCausas.append(
+          el("div", { className: "fila" }, [
+            el("div", {}, [
+              el("strong", { textContent: `Causa ${c.numero}` }),
+              el("small", { textContent: ` · ${c.procesado || "—"} · ${c.estado}` }),
+            ]),
+            abrir,
+          ]),
+        );
+      }
+    } catch (e) {
+      limpiar(listaCausas);
+      const err = e as ErrorAPI;
+      listaCausas.append(el("p", { className: "vacio", textContent: err.estado === 403 ? "Tu rol no puede consultar causas." : `No se pudieron cargar (${err.message}).` }));
+    }
+  };
+
+  void refrescarCausas();
   app.append(seccion, acta, mensajeria);
+
+  // Al ingresar una causa nueva, refresca la lista para que aparezca de una.
+  boton.addEventListener("click", () => setTimeout(() => void refrescarCausas(), 400));
 }
 
 // mostrarActa previsualiza el acta de ingreso y sorteo con lo efectivamente

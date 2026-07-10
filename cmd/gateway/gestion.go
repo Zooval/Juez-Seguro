@@ -174,6 +174,42 @@ func (s *Servidor) crearExpediente(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// expedientesRecientes lista las últimas causas ingresadas, para que la
+// secretaría (que las gestiona) las consulte y abra el hilo de mensajería de
+// cualquiera sin memorizar identificadores. La respuesta NO incluye al juez
+// asignado (reserva de identidad del ponente). Deniega a cualquier rol sin
+// `gestionar_expedientes`.
+func (s *Servidor) expedientesRecientes(w http.ResponseWriter, r *http.Request) {
+	if s.gestionExp == nil {
+		responderError(w, http.StatusServiceUnavailable, "gestión de expedientes no disponible")
+		return
+	}
+	var pet peticionMisExpedientes
+	if err := decodificar(w, r, &pet); err != nil {
+		responderError(w, http.StatusBadRequest, "petición inválida")
+		return
+	}
+	_, rol, ok := s.verificarSesionYRol(w, pet.Sesion)
+	if !ok {
+		return
+	}
+	if err := acceso.Autorizar(rol, acceso.FuncGestionarExpedientes); err != nil {
+		responderError(w, http.StatusForbidden, "el rol no está autorizado para gestionar causas")
+		return
+	}
+	vista := make([]resumenExpediente, 0)
+	for _, e := range s.gestionExp.Recientes(50) {
+		vista = append(vista, resumenExpediente{
+			ID:        e.ID,
+			Numero:    e.Numero,
+			Tipo:      e.Tipo,
+			Procesado: e.Partes.Procesado,
+			Estado:    string(e.Estado),
+		})
+	}
+	responderJSON(w, http.StatusOK, vista)
+}
+
 type peticionMisExpedientes struct {
 	Sesion tokenSesion `json:"sesion"`
 }

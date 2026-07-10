@@ -217,6 +217,22 @@ func (e *expedientesMemoria) DeJuez(sujeto string) []expedientes.Expediente {
 	return lista
 }
 
+// Recientes devuelve las últimas causas por fecha de creación (más nuevas
+// primero), acotadas a `limite`.
+func (e *expedientesMemoria) Recientes(limite int) []expedientes.Expediente {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lista := make([]expedientes.Expediente, 0, len(e.exp))
+	for _, exp := range e.exp {
+		lista = append(lista, exp)
+	}
+	sort.Slice(lista, func(i, j int) bool { return lista[i].CreadoEn.After(lista[j].CreadoEn) })
+	if limite > 0 && len(lista) > limite {
+		lista = lista[:limite]
+	}
+	return lista
+}
+
 // JuecesElegibles devuelve los jueces cuyo nivel de habilitación alcanza el nivel
 // requerido por la causa (candidatos del sorteo), en orden estable.
 func (e *expedientesMemoria) JuecesElegibles(nivel expedientes.NivelAutorizacion) []string {

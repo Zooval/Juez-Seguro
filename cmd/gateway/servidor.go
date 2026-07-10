@@ -33,6 +33,9 @@ type AlmacenExpedientes interface {
 type GestionExpedientes interface {
 	Crear(exp expedientes.Expediente) error
 	DeJuez(sujeto string) []expedientes.Expediente
+	// Recientes lista las últimas causas ingresadas (para la secretaría, que las
+	// gestiona). NO expone al juez asignado (reserva de identidad del ponente).
+	Recientes(limite int) []expedientes.Expediente
 	JuecesElegibles(nivel expedientes.NivelAutorizacion) []string
 	RegistrarJuez(sujeto string, nivel expedientes.NivelAutorizacion)
 	// QuitarJuez retira al juez del padrón de habilitaciones: deja de ser
@@ -245,6 +248,7 @@ func (s *Servidor) Rutas() http.Handler {
 	mux.HandleFunc("POST /auditoria", s.consultarAuditoria)
 	mux.HandleFunc("POST /expediente", s.consultarExpediente)
 	mux.HandleFunc("POST /expedientes", s.crearExpediente)
+	mux.HandleFunc("POST /expedientes/recientes", s.expedientesRecientes)
 	mux.HandleFunc("POST /mis-expedientes", s.misExpedientes)
 	mux.HandleFunc("POST /usuarios", s.provisionarUsuario)
 	mux.HandleFunc("POST /usuarios/baja", s.darDeBajaUsuario)
