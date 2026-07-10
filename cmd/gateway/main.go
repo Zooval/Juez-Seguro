@@ -170,10 +170,9 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 			log.Println("gateway: GATEWAY_CLAVE_MENSAJES inválida (se esperan 64 hex); mensajería deshabilitada")
 		} else if cifrador, err := cifrado.NuevoCifrador(clave); err != nil {
 			log.Printf("gateway: cifrador de mensajes: %v; mensajería deshabilitada", err)
-		} else if m, err := nuevoMensajesPG(pool, cifrador); err != nil {
-			log.Printf("gateway: preparando la mensajería: %v; deshabilitada", err)
 		} else {
-			mensajes = m
+			mensajes = nuevoMensajesPG(pool, cifrador)
+			log.Println("gateway: mensajería del despacho activa")
 		}
 	} else {
 		log.Println("gateway: GATEWAY_CLAVE_MENSAJES sin configurar; mensajería deshabilitada")
@@ -182,14 +181,8 @@ func almacenesDesdeEnv() (identidad.RepositorioIdentidad, AltaCuentas, BajaCuent
 	// Registro de auditoría consultable persistente (sobrevive a reinicios). Si
 	// la tabla no puede prepararse, se cae a memoria (la bitácora autoritativa
 	// es ms-auditoria; esta es la vista de conveniencia, no bloquea el arranque).
-	var registro auditoria.Registro
-	if reg, err := nuevoRegistroPG(pool); err != nil {
-		log.Printf("gateway: auditoría persistente no disponible (%v); usando memoria", err)
-		registro = auditoria.NuevoRegistroMemoria()
-	} else {
-		registro = reg
-		log.Println("gateway: auditoría consultable PERSISTENTE (sobrevive a reinicios)")
-	}
+	registro := nuevoRegistroPG(pool)
+	log.Println("gateway: auditoría consultable PERSISTENTE (sobrevive a reinicios)")
 	return p, p, p, r, r, e, e, mensajes, registro, pool.Close
 }
 

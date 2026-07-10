@@ -166,6 +166,7 @@ services:
       # Init (esquema + rol) y migración del padrón; solo en el primer arranque.
       - ./postgres/init-padron.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - ./postgres/migrations/0006_padron.sql:/docker-entrypoint-initdb.d/02-padron.sql:ro
+      - ./postgres/migrations/0007_mensajes_auditoria.sql:/docker-entrypoint-initdb.d/03-mensajes-auditoria.sql:ro
       - ./certs/ca.crt:/run/certs/ca.crt:ro
       - ./certs/postgres-padron/server.crt:/run/certs/server.crt:ro
       - ./certs/postgres-padron/server.key:/run/certs/server.key:ro
