@@ -21,26 +21,11 @@ type registroPG struct {
 	pool *pgxpool.Pool
 }
 
-// nuevoRegistroPG crea la tabla de forma perezosa (CREATE TABLE IF NOT EXISTS,
-// para que un despliegue sobre un volumen ya migrado no requiera intervención).
-func nuevoRegistroPG(pool *pgxpool.Pool) (*registroPG, error) {
-	ctx, cancel := contextoPadron()
-	defer cancel()
-	if _, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS padron.auditoria (
-			id                BIGSERIAL PRIMARY KEY,
-			marca             TIMESTAMPTZ NOT NULL,
-			tipo              TEXT NOT NULL,
-			sujeto            TEXT NOT NULL,
-			estado_validacion TEXT NOT NULL DEFAULT ''
-		)`); err != nil {
-		return nil, err
-	}
-	if _, err := pool.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS auditoria_marca ON padron.auditoria (marca DESC)`); err != nil {
-		return nil, err
-	}
-	return &registroPG{pool: pool}, nil
+// nuevoRegistroPG construye el registro sobre el pool del padrón. La tabla la
+// crea la migración 0007 con el usuario privilegiado (padron_app solo tiene DML,
+// no DDL): mínimo privilegio.
+func nuevoRegistroPG(pool *pgxpool.Pool) *registroPG {
+	return &registroPG{pool: pool}
 }
 
 // Registrar persiste un evento. Un error se anota en el log pero no interrumpe

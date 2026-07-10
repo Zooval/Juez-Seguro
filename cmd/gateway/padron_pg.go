@@ -371,32 +371,15 @@ func (x *expedientesPG) Reasignar(id string, nuevoJuez string) error {
 
 // mensajesPG implementa AlmacenMensajes con cifrado en reposo: el texto se
 // guarda como AES-256-GCM (clave GATEWAY_CLAVE_MENSAJES); un vuelco de la base
-// no expone el contenido de los hilos. La tabla se crea de forma perezosa
-// (CREATE TABLE IF NOT EXISTS) para que el despliegue sobre un volumen ya
-// migrado no requiera intervención manual.
+// no expone el contenido de los hilos. La tabla la crea la migración 0007 con
+// el usuario privilegiado (padron_app solo tiene DML, no DDL): mínimo privilegio.
 type mensajesPG struct {
 	pool     *pgxpool.Pool
 	cifrador *cifrado.Cifrador
 }
 
-func nuevoMensajesPG(pool *pgxpool.Pool, c *cifrado.Cifrador) (*mensajesPG, error) {
-	ctx, cancel := contextoPadron()
-	defer cancel()
-	if _, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS padron.mensajes (
-			id            BIGSERIAL PRIMARY KEY,
-			expediente_id TEXT        NOT NULL,
-			remitente     TEXT        NOT NULL,
-			cuerpo        BYTEA       NOT NULL,
-			creado_en     TIMESTAMPTZ NOT NULL DEFAULT now()
-		)`); err != nil {
-		return nil, err
-	}
-	if _, err := pool.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS mensajes_expediente ON padron.mensajes (expediente_id, id)`); err != nil {
-		return nil, err
-	}
-	return &mensajesPG{pool: pool, cifrador: c}, nil
+func nuevoMensajesPG(pool *pgxpool.Pool, c *cifrado.Cifrador) *mensajesPG {
+	return &mensajesPG{pool: pool, cifrador: c}
 }
 
 func (m *mensajesPG) Guardar(msg MensajeCausa) error {
