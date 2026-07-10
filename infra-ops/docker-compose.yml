@@ -200,6 +200,9 @@ services:
       NATS_CERT: /etc/juez/certs/client/client.crt
       NATS_KEY: /etc/juez/certs/client/client.key
       GATEWAY_CLAVE_HMAC: ${GATEWAY_CLAVE_HMAC:-clave-hmac-dev}
+      # Clave AES-256 (64 hex) para cifrar los mensajes del despacho en reposo.
+      # Sin ella, la mensajería queda deshabilitada (el gateway responde 503).
+      GATEWAY_CLAVE_MENSAJES: ${GATEWAY_CLAVE_MENSAJES:-}
       GATEWAY_PUERTO: "8080"
       # Allowlist de dominios institucionales para /identificacion (vacío = sin
       # restricción, solo desarrollo).
